@@ -7,7 +7,7 @@ import { useMonthData } from '@/hooks/useMonthData'
 import { useMonth } from '@/lib/context/MonthContext'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { fmt, tileBg } from '@/lib/utils'
-import { depositToSavings, FreeSavingsError, loadSavings } from '@/lib/utils/savings'
+import { depositToSavings, FreeSavingsError, freeSavingsId, loadSavings } from '@/lib/utils/savings'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
 
@@ -213,10 +213,13 @@ export default function EpargneShell({ workspaceId }: Props) {
                           )}
                         </span>
                       </button>
-                      <button onClick={() => run(`delete:${g.id}`, () => deleteGoal(g.id))} aria-label={`Supprimer l'épargne ${g.name}`}
-                        className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center flex-shrink-0">
-                        <X size={11} color="var(--text-secondary)" />
-                      </button>
+                      {/* Seule, l'épargne libre reflète l'enveloppe : la supprimer la ferait revenir aussitôt */}
+                      {!(goals.length === 1 && g.id === freeSavingsId(workspaceId)) && (
+                        <button onClick={() => run(`delete:${g.id}`, () => deleteGoal(g.id))} aria-label={`Supprimer l'épargne ${g.name}`}
+                          className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center flex-shrink-0">
+                          <X size={11} color="var(--text-secondary)" />
+                        </button>
+                      )}
                     </div>
                     {hasTarget && (
                       <div className="h-1.5 bg-[var(--bg-surface-2)] rounded-full overflow-hidden mb-3">

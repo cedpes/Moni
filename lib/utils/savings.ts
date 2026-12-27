@@ -23,7 +23,7 @@ export async function depositToSavings(pb: PocketBase, { goalId, envelopeId, amo
 // son identifiant est fixe par workspace, elle ne peut donc pas être créée en double.
 // ─────────────────────────────────────────────────────────
 const round2 = (n: number) => Math.round(n * 100) / 100
-const freeSavingsId = (workspaceId: string) => versionId(workspaceId, 'epargne-libre')
+export const freeSavingsId = (workspaceId: string) => versionId(workspaceId, 'epargne-libre')
 
 // Refus de PocketBase, avec les champs en cause pour pouvoir corriger sans fouiller les journaux
 export class FreeSavingsError extends Error {
@@ -44,13 +44,13 @@ const createFreeSavings = (pb: PocketBase, workspaceId: string, amount: number) 
 // Épargnes actives. S'il n'y en a aucune alors que des enveloppes Épargne sont remplies, on
 // crée l'épargne libre avec leur contenu. Si des épargnes ont existé puis été supprimées, les
 // mois passés étaient versés dessus : on ne reprend alors que le mois en cours et les suivants.
-// Une épargne libre supprimée n'est pas recréée ici.
+// Une épargne libre supprimée est remise : l'argent des enveloppes compte toujours dans le total.
 export async function loadSavings(pb: PocketBase, workspaceId: string): Promise<any[]> {
   const all = await pb.collection('savings_goals').getFullList({
     filter: pb.filter('workspace_id={:w}', { w: workspaceId }), sort: '-created',
   })
   const active = all.filter(g => g.is_active)
-  if (active.length > 0 || all.some(g => g.id === freeSavingsId(workspaceId))) return active
+  if (active.length > 0) return active
 
   const envelopes = await pb.collection('envelopes').getFullList({
     filter: pb.filter('slug="epargne" && month_id.workspace_id={:w} && month_id.month_key>={:m}', {
@@ -60,11 +60,13 @@ export async function loadSavings(pb: PocketBase, workspaceId: string): Promise<
   const amount = round2(envelopes.reduce((s, e) => s + (Number(e.budget) || 0), 0))
   if (amount <= 0) return active
   try {
-    return [await createFreeSavings(pb, workspaceId, amount)]
+    return [all.some(g => g.id === freeSavingsId(workspaceId))
+      ? await pb.collection('savings_goals').update(freeSavingsId(workspaceId), { is_active: true, current_amount: amount })
+      : await createFreeSavings(pb, workspaceId, amount)]
   } catch (err) {
     // Créée au même moment par un autre écran : on la relit
     const existing = await pb.collection('savings_goals').getOne(freeSavingsId(workspaceId)).catch(() => null)
-    if (existing) return existing.is_active ? [existing] : active
+    if (existing?.is_active) return [existing]
     throw new FreeSavingsError(err)
   }
 }
