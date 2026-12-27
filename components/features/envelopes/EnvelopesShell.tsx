@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
 import { useActions } from '@/hooks/useActions'
+import { creditFreeSavings, loadSavings } from '@/lib/utils/savings'
 import { fmt, tileBg } from '@/lib/utils'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { Plus, X, Loader2, CalendarDays, ChevronRight } from 'lucide-react'
@@ -45,11 +46,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
   const fetchGoals = useCallback(async () => {
     const pb = createClient()
     try {
-      const list = await pb.collection('savings_goals').getFullList({
-        filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }),
-        sort: '-created',
-      })
-      setGoals(list)
+      setGoals(await loadSavings(pb, workspaceId))
     } catch {
       setGoals([])
     }
@@ -90,9 +87,10 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
     } else if (editingId) {
       const newBudget = parseFloat(fBudget)
       // Montants relus en base : l'écran peut être en retard, et l'objectif serait crédité deux fois
-      const [savedEnv, goal] = isEditingEpargne && fGoalId
-        ? await Promise.all([pb.collection('envelopes').getOne(editingId), pb.collection('savings_goals').getOne(fGoalId)])
-        : [null, null]
+      const [savedEnv, goal] = await Promise.all([
+        isEditingEpargne ? pb.collection('envelopes').getOne(editingId) : null,
+        isEditingEpargne && fGoalId ? pb.collection('savings_goals').getOne(fGoalId) : null,
+      ])
       await pb.collection('envelopes').update(editingId, {
         name: fName.trim(), budget: newBudget,
         icon: fIcon, color: fColor, due_day: fDueDay ? parseInt(fDueDay) : null,
@@ -107,6 +105,11 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
           })
           await fetchGoals()
         }
+      } else if (savedEnv && goals.length === 0) {
+        // Aucune épargne : l'ajout va dans l'épargne libre, pour compter dans le total épargné
+        const delta = newBudget - (savedEnv.budget ?? 0)
+        if (delta > 0) await creditFreeSavings(pb, workspaceId, delta)
+        await fetchGoals()
       }
     } else {
       await pb.collection('envelopes').create({
@@ -221,7 +224,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                         <span className="block text-[12px] text-positive mt-0.5">
                           {goals.length > 0
                             ? goals.map(g => <span key={g.id} className="block truncate">{g.icon} {goalLabel(g)}</span>)
-                            : 'Aucune épargne active : va sur Épargne pour en créer une'}
+                            : 'Ce que tu y mets va dans ton épargne libre'}
                         </span>
                       )}
                     </span>
@@ -303,7 +306,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                         <p className="text-[12px] text-[var(--text-secondary)] mt-1.5">Si tu augmentes l&apos;enveloppe, l&apos;écart s&apos;ajoute à cette épargne. Si tu la baisses, il en est retiré.</p>
                       </div>
                     ) : (
-                      <p className="text-[12px] text-[var(--text-secondary)] -mt-1">Crée une épargne dans l&apos;onglet Épargne pour que ce montant s&apos;accumule mois après mois.</p>
+                      <p className="text-[12px] text-[var(--text-secondary)] -mt-1">Ce montant s&apos;ajoutera à ton « Épargne libre », dans l&apos;onglet Épargne.</p>
                     )
                   )}
                   <div>

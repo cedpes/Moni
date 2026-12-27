@@ -7,7 +7,7 @@ import { useMonthData } from '@/hooks/useMonthData'
 import { useMonth } from '@/lib/context/MonthContext'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { fmt, tileBg } from '@/lib/utils'
-import { depositToSavings } from '@/lib/utils/savings'
+import { depositToSavings, loadSavings } from '@/lib/utils/savings'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
 
@@ -57,10 +57,7 @@ export default function EpargneShell({ workspaceId }: Props) {
     setError(null)
     try {
       const pb = createClient()
-      const items = await pb.collection('savings_goals').getFullList({
-        filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }),
-        sort: '-created',
-      })
+      const items = await loadSavings(pb, workspaceId)
       // Trie par échéance la plus proche en premier ; les objectifs sans date passent à la fin.
       const sorted = [...(items ?? [])].sort((a: any, b: any) => {
         if (!a.target_date && !b.target_date) return 0
