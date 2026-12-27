@@ -49,7 +49,8 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
         filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }),
         sort: '-created',
       })
-      setActiveGoal(goals?.[0] ?? null)
+      // Un objectif chiffré reste prioritaire : créer une épargne libre ne détourne pas ses versements
+      setActiveGoal(goals.find(g => g.target_amount > 0) ?? goals[0] ?? null)
     } catch {
       setActiveGoal(null)
     }
@@ -122,6 +123,9 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
     refetch()
   }
 
+  const goalProgress = activeGoal
+    ? fmt(activeGoal.current_amount ?? 0) + (activeGoal.target_amount > 0 ? ` / ${fmt(activeGoal.target_amount)}` : '')
+    : ''
   const income = month?.income ?? 0
   const totalSpent = transactions.reduce((s: number, t: any) => s + t.amount, 0)
   const totalBudget = envelopes.reduce((s: number, e: any) => s + e.budget, 0)
@@ -216,7 +220,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                       <span className={`block text-[13px] mt-0.5 ${remain < 0 ? 'text-negative' : 'text-[var(--text-secondary)]'}`}>• Restant : {fmt(remain)}</span>
                       {isEpargne && (
                         <span className="block text-[12px] text-positive mt-0.5">
-                          {activeGoal ? `🎯 ${activeGoal.name} : ${fmt(activeGoal.current_amount ?? 0)} / ${fmt(activeGoal.target_amount ?? 0)}` : 'Aucun objectif actif — vas sur Épargne pour en créer un'}
+                          {activeGoal ? `🎯 ${activeGoal.name} : ${goalProgress}` : 'Aucune épargne active — va sur Épargne pour en créer une'}
                         </span>
                       )}
                     </span>
@@ -289,7 +293,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                   {isEditingEpargne && (
                     <p className="text-[12px] text-[var(--text-secondary)] -mt-1">
                       {activeGoal
-                        ? `La différence avec le montant actuel sera ajoutée à l'objectif "${activeGoal.name}" (${fmt(activeGoal.current_amount ?? 0)} / ${fmt(activeGoal.target_amount ?? 0)}). Le total reste d'un mois à l'autre jusqu'à ce que tu supprimes le projet dans l'onglet Épargne.`
+                        ? `La différence avec le montant actuel sera ajoutée à "${activeGoal.name}" (${goalProgress}). Le total reste d'un mois à l'autre jusqu'à ce que tu supprimes le projet dans l'onglet Épargne.`
                         : `Aucun objectif actif — crée-en un dans l'onglet Épargne pour que ce montant s'accumule mois après mois.`}
                     </p>
                   )}

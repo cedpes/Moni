@@ -14,7 +14,7 @@ interface Goal {
   name: string
   icon: string
   color: string | null
-  target_amount: number
+  target_amount: number // 0 = épargne libre, sans objectif
   current_amount: number
   target_date: string | null
   is_active: boolean
@@ -75,23 +75,27 @@ export default function EpargneShell({ workspaceId }: Props) {
   }
 
   function openEdit(g: Goal) {
-    setFName(g.name); setFTarget(String(g.target_amount)); setFIcon(g.icon); setFColor(g.color ?? '#fff8e6')
+    setFName(g.name); setFTarget(g.target_amount > 0 ? String(g.target_amount) : ''); setFIcon(g.icon); setFColor(g.color ?? '#fff8e6')
     setFTargetDate(g.target_date ? g.target_date.slice(0, 10) : '')
     setEditItem(g); setShowModal(true)
   }
 
   async function saveGoal() {
-    if (!fName.trim() || !fTarget) return
+    if (!fName.trim()) return
+    const target = fTarget ? parseFloat(fTarget) : 0
+    if (!Number.isFinite(target) || target < 0) return
+    // Une date de fin n'a de sens que par rapport à un objectif
+    const targetDate = target > 0 && fTargetDate ? fTargetDate : null
     const pb = createClient()
     if (editItem) {
       await pb.collection('savings_goals').update(editItem.id, {
-        name: fName.trim(), target_amount: parseFloat(fTarget), icon: fIcon, color: fColor,
-        target_date: fTargetDate || null,
+        name: fName.trim(), target_amount: target, icon: fIcon, color: fColor,
+        target_date: targetDate,
       })
     } else {
       await pb.collection('savings_goals').create({
-        workspace_id: workspaceId, name: fName.trim(), target_amount: parseFloat(fTarget),
-        current_amount: 0, icon: fIcon, color: fColor, target_date: fTargetDate || null, is_active: true,
+        workspace_id: workspaceId, name: fName.trim(), target_amount: target,
+        current_amount: 0, icon: fIcon, color: fColor, target_date: targetDate, is_active: true,
       })
     }
     setShowModal(false); fetchData()
@@ -115,8 +119,9 @@ export default function EpargneShell({ workspaceId }: Props) {
   }
 
   const total = goals.reduce((s, g) => s + g.current_amount, 0)
-  const totalTarget = goals.reduce((s, g) => s + g.target_amount, 0)
-  const totalRemaining = Math.max(0, totalTarget - total)
+  // Reste calculé objectif par objectif : l'épargne libre ou un objectif dépassé n'en comble pas un autre
+  const withTarget = goals.filter(g => g.target_amount > 0)
+  const totalRemaining = withTarget.reduce((s, g) => s + Math.max(0, g.target_amount - g.current_amount), 0)
   const data: Record<string, number> = {}
   goals.forEach(g => { data[g.name] = g.current_amount })
 
@@ -146,55 +151,62 @@ export default function EpargneShell({ workspaceId }: Props) {
                 <p className="text-[13px] text-[var(--text-secondary)] mb-1">Total épargné</p>
                 <p className="text-[26px] font-bold text-[var(--text-primary)] tracking-tight">{fmt(total)}</p>
               </div>
-              <div className="text-right">
-                <p className="text-[13px] text-[var(--text-secondary)] mb-1">Reste à épargner</p>
-                <p className="text-[18px] font-bold text-cat-epargne tracking-tight">{fmt(totalRemaining)}</p>
-              </div>
+              {withTarget.length > 0 && (
+                <div className="text-right">
+                  <p className="text-[13px] text-[var(--text-secondary)] mb-1">Reste à épargner</p>
+                  <p className="text-[18px] font-bold text-cat-epargne tracking-tight">{fmt(totalRemaining)}</p>
+                </div>
+              )}
             </div>
             <DonutChart data={data} total={total} centerLabel="Total" />
           </div>
 
-          <p className="text-[12px] font-semibold tracking-widest uppercase text-[var(--text-secondary)] px-1">Objectifs d&apos;épargne</p>
+          <p className="text-[12px] font-semibold tracking-widest uppercase text-[var(--text-secondary)] px-1">Mes épargnes</p>
 
           {goals.length === 0 ? (
             <div className="bg-[var(--bg-surface)] rounded-[20px] px-4 py-10 text-center">
               <p className="text-[32px] mb-3">💰</p>
-              <p className="text-[15px] font-medium text-[var(--text-primary)]">Aucun objectif</p>
-              <p className="text-[13px] text-[var(--text-secondary)] mt-1">Appuie sur + pour en créer un</p>
+              <p className="text-[15px] font-medium text-[var(--text-primary)]">Aucune épargne</p>
+              <p className="text-[13px] text-[var(--text-secondary)] mt-1">Appuie sur + pour en créer une, avec ou sans objectif</p>
             </div>
           ) : (
             <div className="space-y-3">
               {goals.map(g => {
-                const pct = g.target_amount > 0 ? Math.min(100, Math.round(g.current_amount / g.target_amount * 100)) : 0
-                const overdue = g.target_date && pct < 100 && new Date(g.target_date) < new Date(new Date().toDateString())
+                const hasTarget = g.target_amount > 0
+                const pct = hasTarget ? Math.min(100, Math.round(g.current_amount / g.target_amount * 100)) : 0
+                const overdue = hasTarget && g.target_date && pct < 100 && new Date(g.target_date) < new Date(new Date().toDateString())
                 return (
                   <div key={g.id} className="bg-[var(--bg-surface)] rounded-[16px] p-4">
                     <div className="flex items-center gap-2 mb-3">
-                      <button onClick={() => openEdit(g)} aria-label={`Modifier l'objectif ${g.name}`}
+                      <button onClick={() => openEdit(g)} aria-label={`Modifier l'épargne ${g.name}`}
                         className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-[12px] -m-1 p-1 active:bg-[var(--surface-highlight)] transition-colors">
                         <span className="w-11 h-11 rounded-full flex items-center justify-center text-xl flex-shrink-0" style={{ background: tileBg(g.color ?? 'var(--bg-surface-2)') }}>
                           {g.icon}
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-[15px] font-semibold text-[var(--text-primary)] truncate">{g.name}</span>
-                          <span className="block text-[12px] text-[var(--text-secondary)]">Objectif : {fmt(g.target_amount)} · Total épargné : {fmt(g.current_amount)}</span>
-                          {g.target_date && (
+                          <span className="block text-[12px] text-[var(--text-secondary)]">{hasTarget ? `Objectif : ${fmt(g.target_amount)} · Total épargné : ${fmt(g.current_amount)}` : 'Sans objectif'}</span>
+                          {hasTarget && g.target_date && (
                             <span className={`block text-[12px] mt-0.5 ${overdue ? 'text-negative' : 'text-[var(--text-secondary)]'}`}>
                               {overdue ? 'Échéance dépassée · ' : 'Échéance : '}{fmtDate(g.target_date)}
                             </span>
                           )}
                         </span>
                       </button>
-                      <button onClick={() => run(`delete:${g.id}`, () => deleteGoal(g.id))} aria-label={`Supprimer l'objectif ${g.name}`}
+                      <button onClick={() => run(`delete:${g.id}`, () => deleteGoal(g.id))} aria-label={`Supprimer l'épargne ${g.name}`}
                         className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center flex-shrink-0">
                         <X size={11} color="var(--text-secondary)" />
                       </button>
                     </div>
-                    <div className="h-1.5 bg-[var(--bg-surface-2)] rounded-full overflow-hidden mb-3">
-                      <div className="h-full rounded-full bg-cat-epargne transition-all" style={{ width: `${pct}%` }} />
-                    </div>
+                    {hasTarget && (
+                      <div className="h-1.5 bg-[var(--bg-surface-2)] rounded-full overflow-hidden mb-3">
+                        <div className="h-full rounded-full bg-cat-epargne transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
-                      <p className="text-[12px] text-[var(--text-secondary)]">{pct}% atteint</p>
+                      {hasTarget
+                        ? <p className="text-[12px] text-[var(--text-secondary)]">{pct}% atteint</p>
+                        : <p className="text-[18px] font-bold tracking-tight text-[var(--text-primary)]">{fmt(g.current_amount)}</p>}
                       <button onClick={() => { setContribFor(g); setContribAmount('') }} aria-label={`Ajouter un versement à ${g.name}`}
                         className="w-8 h-8 rounded-full bg-cat-epargne flex items-center justify-center active:scale-95 transition-transform">
                         <Plus size={16} color="var(--on-positive)" />
@@ -222,7 +234,7 @@ export default function EpargneShell({ workspaceId }: Props) {
           <div className="bg-[var(--bg-surface)] rounded-t-[24px] w-full max-w-lg p-5 pb-10">
             <div className="w-9 h-1 bg-[var(--bg-surface-3)] rounded-full mx-auto mb-5" />
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-[18px] font-bold text-[var(--text-primary)]">{editItem ? 'Modifier' : 'Nouvel objectif'}</h2>
+              <h2 className="text-[18px] font-bold text-[var(--text-primary)]">{editItem ? 'Modifier' : 'Nouvelle épargne'}</h2>
               <button onClick={() => setShowModal(false)} className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center">
                 <X size={14} color="var(--text-secondary)" />
               </button>
@@ -234,17 +246,17 @@ export default function EpargneShell({ workspaceId }: Props) {
                   placeholder="Vacances, Fonds d'urgence…" value={fName} onChange={e => setFName(e.target.value)} autoFocus />
               </div>
               <div>
-                <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Objectif (€)</label>
+                <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Objectif en € (optionnel)</label>
                 <input type="number" step="0.01" min="0"
                   className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
-                  placeholder="0" value={fTarget} onChange={e => setFTarget(e.target.value)} />
+                  placeholder="Laisse vide pour épargner librement" value={fTarget} onChange={e => setFTarget(e.target.value)} />
               </div>
-              <div>
+              {parseFloat(fTarget) > 0 && <div>
                 <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Date de fin (optionnel)</label>
                 <input type="date"
                   className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
                   value={fTargetDate} onChange={e => setFTargetDate(e.target.value)} />
-              </div>
+              </div>}
               <div>
                 <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Icône</label>
                 <div className="flex flex-wrap gap-2">
@@ -265,7 +277,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                   ))}
                 </div>
               </div>
-              <button onClick={() => run('save', saveGoal)} disabled={saving || !fName || !fTarget}
+              <button onClick={() => run('save', saveGoal)} disabled={saving || !fName}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editItem ? 'Enregistrer' : 'Créer'}
