@@ -34,6 +34,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   basePath: '/moni',
   poweredByHeader: false,
+  // Revenir sur une page déjà visitée ne repasse pas par le serveur pendant 5 min
+  // (elle n'en reçoit que le workspace et les catégories, les montants sont relus côté client).
+  experimental: { staleTimes: { dynamic: 300 } },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]
   },

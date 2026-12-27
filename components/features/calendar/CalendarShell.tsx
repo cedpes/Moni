@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, tileBg } from '@/lib/utils'
 import { filterFixedItemsForMonth, saveFixedItemVersioned, removeFixedItemFromMonth, type VersionedFixedItem } from '@/lib/utils/fixedItemsVersioning'
 import MonthPicker from '@/components/ui/MonthPicker'
@@ -29,6 +30,7 @@ interface FixedItem {
 
 interface ItemStatus {
   fixed_item_id: string
+  id?: string
   is_done: boolean
 }
 
@@ -60,7 +62,7 @@ export default function CalendarShell({ workspaceId }: Props) {
   const [selectedDay, setSelectedDay] = useState<number | null>(null)
   const [showModal, setShowModal] = useState(false)
   const [editItem, setEditItem] = useState<FixedItem | null>(null)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
   const [tab, setTab] = useState<'charge' | 'income'>('charge')
 
   // Form
@@ -79,25 +81,26 @@ export default function CalendarShell({ workspaceId }: Props) {
   const daysInMonth = new Date(year, monthNum, 0).getDate()
   const firstDayOfWeek = (() => { const d = new Date(year, monthNum - 1, 1).getDay(); return d === 0 ? 6 : d - 1 })()
 
+  const requestId = useRef(0)
   async function fetchData() {
-    setLoading(true)
+    const id = ++requestId.current
     try {
       const pb = createClient()
       const [fixedItems, monthStatuses] = await Promise.all([
         pb.collection('fixed_items').getFullList({ filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }), sort: 'due_day' }),
         pb.collection('fixed_item_status').getFullList({ filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }) }),
       ])
+      if (id !== requestId.current) return
       setItems(filterFixedItemsForMonth((fixedItems ?? []) as any, monthKey))
       setStatuses((monthStatuses ?? []) as any)
     } catch (err: any) {
-      if (err?.isAbort) return
       console.error('CalendarShell fetchData error:', err)
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }
 
-  useEffect(() => { fetchData() }, [monthKey, workspaceId])
+  useEffect(() => { setLoading(true); fetchData() }, [monthKey, workspaceId])
 
   function isDone(itemId: string) {
     return statuses.find(s => s.fixed_item_id === itemId)?.is_done ?? false
@@ -107,24 +110,25 @@ export default function CalendarShell({ workspaceId }: Props) {
     const pb = createClient()
     const current = isDone(item.id)
     const existing: any = statuses.find((s: any) => s.fixed_item_id === item.id)
+    let createdId: string | undefined
     if (existing?.id) {
       await pb.collection('fixed_item_status').update(existing.id, {
         is_done: !current,
         done_at: !current ? new Date().toISOString() : null,
       })
     } else {
-      await pb.collection('fixed_item_status').create({
+      createdId = (await pb.collection('fixed_item_status').create({
         fixed_item_id: item.id,
         workspace_id: workspaceId,
         month_key: monthKey,
         is_done: !current,
         done_at: !current ? new Date().toISOString() : null,
-      })
+      })).id
     }
     setStatuses(prev => {
       const exists = prev.find(s => s.fixed_item_id === item.id)
       if (exists) return prev.map(s => s.fixed_item_id === item.id ? { ...s, is_done: !current } : s)
-      return [...prev, { fixed_item_id: item.id, is_done: !current }]
+      return [...prev, { fixed_item_id: item.id, id: createdId, is_done: !current }]
     })
   }
 
@@ -149,7 +153,6 @@ export default function CalendarShell({ workspaceId }: Props) {
 
   async function saveItem() {
     if (!fName.trim() || !fAmount || !fDay) return
-    setSaving(true)
     const pb = createClient()
     // due_day négatif pour "fin du mois - X jours"
     const dueDayValue = fDayMode === 'end' ? -Math.abs(parseInt(fDay)) : parseInt(fDay)
@@ -164,12 +167,16 @@ export default function CalendarShell({ workspaceId }: Props) {
       category: fCategory,
     }
     // Revenus et charges historisés : un changement ne modifie pas les mois précédents
-    await saveFixedItemVersioned(pb, {
-      editItem: editItem as VersionedFixedItem | null,
-      payload: { ...payload, is_exceptional: !!editItem?.is_exceptional },
-      monthKey,
-    })
-    setSaving(false); setShowModal(false); fetchData()
+    try {
+      await saveFixedItemVersioned(pb, {
+        editItem: editItem as VersionedFixedItem | null,
+        payload: { ...payload, is_exceptional: !!editItem?.is_exceptional },
+        monthKey,
+      })
+      setShowModal(false)
+    } finally {
+      fetchData()
+    }
   }
 
   async function deleteItem(id: string) {
@@ -320,7 +327,7 @@ export default function CalendarShell({ workspaceId }: Props) {
                         {item.type === 'income' ? '+' : '−'}{fmt(item.amount)}
                       </p>
                     </div>
-                    <button onClick={() => toggleDone(item)}
+                    <button onClick={() => run(`toggle:${item.id}`, () => toggleDone(item))}
                       className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${done ? 'bg-positive' : status === 'late' ? 'bg-negative/15 border border-negative' : 'bg-[var(--bg-surface-2)] border border-[var(--border-default)]'}`}>
                       <Check size={15} color={done ? 'var(--on-positive)' : status === 'late' ? 'var(--negative)' : 'var(--text-tertiary)'} strokeWidth={2.5} />
                     </button>
@@ -364,12 +371,12 @@ export default function CalendarShell({ workspaceId }: Props) {
                     </button>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       {!readOnly && (
-                        <button onClick={() => deleteItem(item.id)} aria-label={`Supprimer ${item.name}`}
+                        <button onClick={() => run(`delete:${item.id}`, () => deleteItem(item.id))} aria-label={`Supprimer ${item.name}`}
                           className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center">
                           <X size={12} color="var(--text-secondary)" />
                         </button>
                       )}
-                      <button onClick={() => toggleDone(item)} aria-pressed={done}
+                      <button onClick={() => run(`toggle:${item.id}`, () => toggleDone(item))} aria-pressed={done}
                         aria-label={done ? `${item.name} fait, annuler` : `Marquer ${item.name} comme fait`}
                         className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${done ? 'bg-positive' : 'bg-[var(--bg-surface-2)] border border-[var(--border-default)]'}`}>
                         <Check size={13} color={done ? 'var(--on-positive)' : 'var(--text-tertiary)'} strokeWidth={2.5} />
@@ -501,7 +508,7 @@ export default function CalendarShell({ workspaceId }: Props) {
                   ))}
                 </div>
               </div>
-              <button onClick={saveItem} disabled={saving || !fName || !fAmount || !fDay}
+              <button onClick={() => run('save', saveItem)} disabled={saving || !fName || !fAmount || !fDay}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editItem ? 'Enregistrer' : 'Ajouter'}

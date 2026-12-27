@@ -5,6 +5,7 @@ import { useMonthData } from '@/hooks/useMonthData'
 import { useRouter } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, tileBg } from '@/lib/utils'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { Plus, X, Loader2, CalendarDays, ChevronRight } from 'lucide-react'
@@ -30,7 +31,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
   const { month, envelopes, transactions, loading, refetch } = useMonthData(monthKey, workspaceId)
   const [showAdd, setShowAdd] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
   const [fName, setFName] = useState('')
   const [fBudget, setFBudget] = useState('')
   const [fIcon, setFIcon] = useState('📦')
@@ -78,7 +79,6 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
   async function saveEnvelope() {
     if (!fBudget || !month) return
     if (!isEditingCourses && !fName.trim()) return
-    setSaving(true)
     const pb = createClient()
     if (isEditingCourses) {
       // Le budget de l'enveloppe "Courses" est piloté par le budget mensuel prévisionnel
@@ -87,17 +87,21 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
       await pb.collection('months').update(month.id, { courses_budget: parseFloat(fBudget) })
     } else if (editingId) {
       const newBudget = parseFloat(fBudget)
+      // Montants relus en base : l'écran peut être en retard, et l'objectif serait crédité deux fois
+      const [savedEnv, goal] = isEditingEpargne && activeGoal
+        ? await Promise.all([pb.collection('envelopes').getOne(editingId), pb.collection('savings_goals').getOne(activeGoal.id)])
+        : [null, null]
       await pb.collection('envelopes').update(editingId, {
         name: fName.trim(), budget: newBudget,
         icon: fIcon, color: fColor, due_day: fDueDay ? parseInt(fDueDay) : null,
       })
-      if (isEditingEpargne && activeGoal) {
+      if (savedEnv && goal) {
         // Seule la différence par rapport au montant précédemment déclaré ce mois-ci
         // est ajoutée à l'objectif, pour ne pas compter deux fois en cas de modification.
-        const delta = newBudget - (editingEnv?.budget ?? 0)
+        const delta = newBudget - (savedEnv.budget ?? 0)
         if (delta !== 0) {
-          await pb.collection('savings_goals').update(activeGoal.id, {
-            current_amount: Math.max(0, (activeGoal.current_amount ?? 0) + delta),
+          await pb.collection('savings_goals').update(goal.id, {
+            current_amount: Math.max(0, (goal.current_amount ?? 0) + delta),
           })
           await fetchActiveGoal()
         }
@@ -109,7 +113,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
         due_day: fDueDay ? parseInt(fDueDay) : null, is_system: false, position: envelopes.length,
       })
     }
-    setSaving(false); setShowAdd(false); refetch()
+    setShowAdd(false); refetch()
   }
 
   async function deleteEnvelope(id: string) {
@@ -227,7 +231,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                         </button>
                       )}
                       {editable && !env.is_system && (
-                        <button onClick={() => deleteEnvelope(env.id)} aria-label={`Supprimer l'enveloppe ${env.name}`}
+                        <button onClick={() => run(`delete:${env.id}`, () => deleteEnvelope(env.id))} aria-label={`Supprimer l'enveloppe ${env.name}`}
                           className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center">
                           <X size={11} color="var(--text-secondary)" />
                         </button>
@@ -317,7 +321,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                   </div>
                 </>
               )}
-              <button onClick={saveEnvelope} disabled={saving || !fBudget || (!isEditingCourses && !fName)}
+              <button onClick={() => run('save', saveEnvelope)} disabled={saving || !fBudget || (!isEditingCourses && !fName)}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-2 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {isEditingCourses ? 'Enregistrer' : editingId ? 'Enregistrer' : 'Créer'}

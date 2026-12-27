@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, tileBg } from '@/lib/utils'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
@@ -34,7 +35,7 @@ export default function EpargneShell({ workspaceId }: Props) {
   const [editItem, setEditItem] = useState<Goal | null>(null)
   const [contribFor, setContribFor] = useState<Goal | null>(null)
   const [contribAmount, setContribAmount] = useState('')
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
 
   const [fName, setFName] = useState('')
   const [fTarget, setFTarget] = useState('')
@@ -43,7 +44,6 @@ export default function EpargneShell({ workspaceId }: Props) {
   const [fTargetDate, setFTargetDate] = useState('')
 
   async function fetchData() {
-    setLoading(true)
     setError(null)
     try {
       const pb = createClient()
@@ -82,7 +82,6 @@ export default function EpargneShell({ workspaceId }: Props) {
 
   async function saveGoal() {
     if (!fName.trim() || !fTarget) return
-    setSaving(true)
     const pb = createClient()
     if (editItem) {
       await pb.collection('savings_goals').update(editItem.id, {
@@ -95,7 +94,7 @@ export default function EpargneShell({ workspaceId }: Props) {
         current_amount: 0, icon: fIcon, color: fColor, target_date: fTargetDate || null, is_active: true,
       })
     }
-    setSaving(false); setShowModal(false); fetchData()
+    setShowModal(false); fetchData()
   }
 
   async function deleteGoal(id: string) {
@@ -108,12 +107,11 @@ export default function EpargneShell({ workspaceId }: Props) {
     if (!contribFor || !contribAmount) return
     const amount = parseFloat(contribAmount)
     if (!amount) return
-    setSaving(true)
     const pb = createClient()
     await pb.collection('savings_goals').update(contribFor.id, {
-      current_amount: contribFor.current_amount + amount,
+      'current_amount+': amount, // addition faite par PocketBase, à partir du montant réel
     })
-    setSaving(false); setContribFor(null); setContribAmount(''); fetchData()
+    setContribFor(null); setContribAmount(''); fetchData()
   }
 
   const total = goals.reduce((s, g) => s + g.current_amount, 0)
@@ -187,7 +185,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                           )}
                         </span>
                       </button>
-                      <button onClick={() => deleteGoal(g.id)} aria-label={`Supprimer l'objectif ${g.name}`}
+                      <button onClick={() => run(`delete:${g.id}`, () => deleteGoal(g.id))} aria-label={`Supprimer l'objectif ${g.name}`}
                         className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center flex-shrink-0">
                         <X size={11} color="var(--text-secondary)" />
                       </button>
@@ -267,7 +265,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                   ))}
                 </div>
               </div>
-              <button onClick={saveGoal} disabled={saving || !fName || !fTarget}
+              <button onClick={() => run('save', saveGoal)} disabled={saving || !fName || !fTarget}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editItem ? 'Enregistrer' : 'Créer'}
@@ -295,7 +293,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                   className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
                   placeholder="0" value={contribAmount} onChange={e => setContribAmount(e.target.value)} autoFocus />
               </div>
-              <button onClick={addContribution} disabled={saving || !contribAmount}
+              <button onClick={() => run('save', addContribution)} disabled={saving || !contribAmount}
                 className="w-full h-12 bg-cat-epargne text-on-positive rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 Ajouter

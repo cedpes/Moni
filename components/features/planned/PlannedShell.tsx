@@ -4,7 +4,8 @@ import { useState, useMemo } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { useMonthData } from '@/hooks/useMonthData'
 import { createClient } from '@/lib/pocketbase/client'
-import { fmt, barColorHex, tileBg } from '@/lib/utils'
+import { useActions } from '@/hooks/useActions'
+import { ignoreMissing, fmt, barColorHex, tileBg } from '@/lib/utils'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { Plus, X, Loader2, RotateCcw, Copy, Check } from 'lucide-react'
 
@@ -23,7 +24,7 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
   const { monthKey } = useMonth()
   const { month, envelopes, planned, loading, refetch } = useMonthData(monthKey, workspaceId)
   const [showModal, setShowModal] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
   const [deleting, setDeleting] = useState<string | null>(null)
   const [validating, setValidating] = useState<string | null>(null)
   const [fLabel, setFLabel] = useState('')
@@ -61,7 +62,6 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
       validated_transaction_id: tx?.id ?? null,
     })
 
-    setValidating(null)
     refetch()
   }
 
@@ -71,7 +71,7 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
 
     // Supprimer la transaction liée si elle existe
     if (item.validated_transaction_id) {
-      await pb.collection('transactions').delete(item.validated_transaction_id)
+      await pb.collection('transactions').delete(item.validated_transaction_id).catch(ignoreMissing)
     }
 
     // Remettre en attente
@@ -80,27 +80,25 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
       validated_transaction_id: null,
     })
 
-    setValidating(null)
     refetch()
   }
 
   async function addPlanned() {
     const amount = parseFloat(fAmount)
     if (!fLabel.trim() || !amount || !month) return
-    setSaving(true)
     const pb = createClient()
     await pb.collection('planned_expenses').create({
       month_id: month.id, label: fLabel.trim(), amount,
       category_id: fCatId || null, is_recurring: fRecurring, position: planned.length,
     })
-    setSaving(false); setShowModal(false); refetch()
+    setShowModal(false); refetch()
   }
 
   async function deletePlanned(id: string) {
     setDeleting(id)
     const pb = createClient()
     await pb.collection('planned_expenses').delete(id)
-    setDeleting(null); refetch()
+    refetch()
   }
 
   async function copyPrevMonth() {
@@ -187,7 +185,7 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
                 </div>
                 <p className="text-[13px] text-[var(--text-body)]">Copier les récurrents du mois précédent ?</p>
               </div>
-              <button onClick={copyPrevMonth}
+              <button onClick={() => run('copy', copyPrevMonth)}
                 className="px-3 py-1.5 bg-[var(--bg-surface-2)] rounded-[10px] text-[13px] font-medium text-[var(--text-primary)] active:scale-95 whitespace-nowrap">
                 Copier
               </button>
@@ -202,8 +200,8 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
                 {pending.map((p: any, i: number) => (
                   <PlannedRow key={p.id} item={p} isLast={i === pending.length - 1}
                     deleting={deleting === p.id} validating={validating === p.id}
-                    onDelete={() => deletePlanned(p.id)}
-                    onValidate={() => validateItem(p)} />
+                    onDelete={() => run(`delete:${p.id}`, () => deletePlanned(p.id), () => setDeleting(null))}
+                    onValidate={() => run(`validate:${p.id}`, () => validateItem(p), () => setValidating(null))} />
                 ))}
               </div>
             </>
@@ -217,8 +215,8 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
                 {validated.map((p: any, i: number) => (
                   <PlannedRow key={p.id} item={p} isLast={i === validated.length - 1}
                     deleting={deleting === p.id} validating={validating === p.id}
-                    onDelete={() => deletePlanned(p.id)}
-                    onUnvalidate={() => unvalidateItem(p)} />
+                    onDelete={() => run(`delete:${p.id}`, () => deletePlanned(p.id), () => setDeleting(null))}
+                    onUnvalidate={() => run(`validate:${p.id}`, () => unvalidateItem(p), () => setValidating(null))} />
                 ))}
               </div>
             </>
@@ -275,7 +273,7 @@ export default function PlannedShell({ workspaceId, userId, categories }: Props)
                   <span className={`absolute top-[2px] w-[22px] h-[22px] bg-white rounded-full shadow transition-transform ${fRecurring ? 'translate-x-[18px]' : 'translate-x-[2px]'}`} />
                 </button>
               </div>
-              <button onClick={addPlanned} disabled={saving || !fLabel || !fAmount}
+              <button onClick={() => run('save', addPlanned)} disabled={saving || !fLabel || !fAmount}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 Ajouter

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { MonthProvider } from '@/lib/context/MonthContext'
 import BottomSheet from '@/components/ui/BottomSheet'
 import QuickAddSheet from '@/components/features/quick-add/QuickAddSheet'
+import Toast from '@/components/ui/Toast'
 import LogoutButton from '@/components/ui/LogoutButton'
 
 const mainTabs = [
@@ -77,6 +78,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </button>
         </nav>
 
+        <Toast />
         <QuickAddSheet open={addOpen} onClose={closeAdd} />
 
         <BottomSheet open={moreOpen} onClose={closeMore} label="Autres pages">

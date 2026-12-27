@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, barColorHex, fixedItemMonthlyAmount, tileBg } from '@/lib/utils'
 import { useMonth } from '@/lib/context/MonthContext'
 import { useMonthData } from '@/hooks/useMonthData'
@@ -36,7 +37,7 @@ export default function DashboardClient({ workspaceId, userId, displayName }: Pr
   const [txLabel, setTxLabel] = useState('')
   const [txAmount, setTxAmount] = useState('')
   const [txEnv, setTxEnv] = useState('plaisir')
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
 
   const metrics = useMemo(() => {
     const epargneEnv = envelopes.find((e: any) => e.slug === 'epargne')
@@ -103,7 +104,6 @@ export default function DashboardClient({ workspaceId, userId, displayName }: Pr
   async function addTransaction() {
     const amount = parseFloat(txAmount)
     if (!txLabel.trim() || !amount || amount <= 0 || !month) return
-    setSaving(true)
     const pb = createClient()
     await pb.collection('transactions').create({
       month_id: month.id,
@@ -116,7 +116,6 @@ export default function DashboardClient({ workspaceId, userId, displayName }: Pr
     })
     setTxLabel(''); setTxAmount('')
     setShowModal(false)
-    setSaving(false)
     refetch()
   }
 
@@ -354,7 +353,7 @@ export default function DashboardClient({ workspaceId, userId, displayName }: Pr
                   </select>
                 </div>
               </div>
-              <button onClick={addTransaction} disabled={saving}
+              <button onClick={() => run('save', addTransaction)} disabled={saving}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 Ajouter
