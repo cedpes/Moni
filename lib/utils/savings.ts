@@ -1,5 +1,5 @@
 import type PocketBase from 'pocketbase'
-import { showToast } from '@/components/ui/Toast'
+import { getMonthKey } from '@/lib/utils'
 import { versionId } from '@/lib/utils/fixedItemsVersioning'
 
 // Versement sur une épargne. Avec `envelopeId`, il s'ajoute aussi à l'enveloppe Épargne du
@@ -25,6 +25,16 @@ export async function depositToSavings(pb: PocketBase, { goalId, envelopeId, amo
 const round2 = (n: number) => Math.round(n * 100) / 100
 const freeSavingsId = (workspaceId: string) => versionId(workspaceId, 'epargne-libre')
 
+// Refus de PocketBase, avec les champs en cause pour pouvoir corriger sans fouiller les journaux
+export class FreeSavingsError extends Error {
+  constructor(cause: unknown) {
+    const fields = Object.keys((cause as { response?: { data?: object } })?.response?.data ?? {})
+    super(fields.includes('target_amount')
+      ? "PocketBase refuse une épargne sans objectif : installe la migration 1798300800_savings_target_optional.js, puis redémarre l'add-on PocketBase."
+      : `L'épargne libre n'a pas pu être créée${fields.length ? ` (champ refusé : ${fields.join(', ')})` : ''}. Recharge la page pour réessayer.`)
+  }
+}
+
 const createFreeSavings = (pb: PocketBase, workspaceId: string, amount: number) =>
   pb.collection('savings_goals').create({
     id: freeSavingsId(workspaceId), workspace_id: workspaceId, name: 'Épargne libre', icon: '💰', color: '#e8faf0',
@@ -32,8 +42,9 @@ const createFreeSavings = (pb: PocketBase, workspaceId: string, amount: number) 
   })
 
 // Épargnes actives. S'il n'y en a aucune alors que des enveloppes Épargne sont remplies, on
-// crée l'épargne libre avec leur contenu, moins ce qui avait été versé sur des épargnes
-// supprimées depuis. Une épargne libre supprimée n'est pas recréée ici.
+// crée l'épargne libre avec leur contenu. Si des épargnes ont existé puis été supprimées, les
+// mois passés étaient versés dessus : on ne reprend alors que le mois en cours et les suivants.
+// Une épargne libre supprimée n'est pas recréée ici.
 export async function loadSavings(pb: PocketBase, workspaceId: string): Promise<any[]> {
   const all = await pb.collection('savings_goals').getFullList({
     filter: pb.filter('workspace_id={:w}', { w: workspaceId }), sort: '-created',
@@ -42,17 +53,19 @@ export async function loadSavings(pb: PocketBase, workspaceId: string): Promise<
   if (active.length > 0 || all.some(g => g.id === freeSavingsId(workspaceId))) return active
 
   const envelopes = await pb.collection('envelopes').getFullList({
-    filter: pb.filter('slug="epargne" && month_id.workspace_id={:w}', { w: workspaceId }),
+    filter: pb.filter('slug="epargne" && month_id.workspace_id={:w} && month_id.month_key>={:m}', {
+      w: workspaceId, m: all.length > 0 ? getMonthKey() : '',
+    }),
   })
-  const sum = (list: any[], key: string) => list.reduce((s, r) => s + (Number(r[key]) || 0), 0)
-  const amount = round2(sum(envelopes, 'budget') - sum(all, 'current_amount'))
+  const amount = round2(envelopes.reduce((s, e) => s + (Number(e.budget) || 0), 0))
   if (amount <= 0) return active
   try {
     return [await createFreeSavings(pb, workspaceId, amount)]
   } catch (err) {
-    console.error('Création de l\'épargne libre en échec :', err)
-    showToast("L'épargne libre n'a pas pu être créée. Vérifie que la migration « savings_target_optional » est installée dans PocketBase.")
-    return active
+    // Créée au même moment par un autre écran : on la relit
+    const existing = await pb.collection('savings_goals').getOne(freeSavingsId(workspaceId)).catch(() => null)
+    if (existing) return existing.is_active ? [existing] : active
+    throw new FreeSavingsError(err)
   }
 }
 
