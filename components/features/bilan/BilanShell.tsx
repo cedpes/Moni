@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, ArrowLeft, Loader2 } from 'lucide-react'
 import { createClient } from '@/lib/pocketbase/client'
 import { useMonth } from '@/lib/context/MonthContext'
 import { fmt } from '@/lib/utils'
+import WrappedCard from '@/components/features/wrapped/WrappedCard'
 import { computeBilan, type BilanMonth } from '@/lib/utils/bilan'
 
 interface Props { workspaceId: string; userId: string }
@@ -123,6 +124,8 @@ export default function BilanShell({ workspaceId }: Props) {
         <div className="flex items-center justify-center pt-20"><Loader2 size={28} className="animate-spin text-[var(--text-secondary)]" /></div>
       ) : (
         <div className="px-4 pt-5 space-y-4">
+          {data.transactions.length > 0 && <WrappedCard year={year} />}
+
           {/* Moyennes + taux d'épargne */}
           <div className="grid grid-cols-2 gap-2">
             <StatTile label="Revenu moyen" value={fmt(bilan.avgRevenus)} sub="par mois" />
