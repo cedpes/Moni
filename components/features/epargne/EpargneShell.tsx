@@ -7,7 +7,7 @@ import { useMonthData } from '@/hooks/useMonthData'
 import { useMonth } from '@/lib/context/MonthContext'
 import MonthPicker from '@/components/ui/MonthPicker'
 import { fmt, tileBg } from '@/lib/utils'
-import { depositToSavings, loadSavings } from '@/lib/utils/savings'
+import { depositToSavings, FreeSavingsError, loadSavings } from '@/lib/utils/savings'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
 
@@ -35,6 +35,7 @@ export default function EpargneShell({ workspaceId }: Props) {
   const [goals, setGoals] = useState<Goal[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [freeError, setFreeError] = useState<string | null>(null)
   const [showModal, setShowModal] = useState(false)
   const [editItem, setEditItem] = useState<Goal | null>(null)
   const [contribFor, setContribFor] = useState<Goal | null>(null)
@@ -55,6 +56,7 @@ export default function EpargneShell({ workspaceId }: Props) {
 
   async function fetchData() {
     setError(null)
+    setFreeError(null)
     try {
       const pb = createClient()
       const items = await loadSavings(pb, workspaceId)
@@ -68,6 +70,7 @@ export default function EpargneShell({ workspaceId }: Props) {
       setGoals(sorted as any)
     } catch (err: any) {
       console.error('EpargneShell fetchData error:', err)
+      if (err instanceof FreeSavingsError) { setGoals([]); setFreeError(err.message); return }
       setError('La collection "savings_goals" n\'existe pas encore dans PocketBase.')
     } finally {
       setLoading(false)
@@ -155,6 +158,9 @@ export default function EpargneShell({ workspaceId }: Props) {
         </div>
       ) : (
         <div className="px-4 pt-5 space-y-4">
+          {freeError && (
+            <p role="alert" className="rounded-[16px] bg-negative/15 text-negative px-4 py-3 text-[14px] font-medium">{freeError}</p>
+          )}
           <div className="bg-[var(--bg-surface)] rounded-[20px] p-5">
             <div className="flex items-end justify-between mb-4">
               <div>
