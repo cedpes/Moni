@@ -6,8 +6,8 @@ import { Loader2, Share2, X } from 'lucide-react'
 import { createClient } from '@/lib/pocketbase/client'
 import { useActions } from '@/hooks/useActions'
 import { fmt } from '@/lib/utils'
-import { computeWrapped, type Wrapped, type WrappedSource } from '@/lib/utils/wrapped'
-import { recapRows, wrappedImage } from '@/lib/utils/wrappedImage'
+import { computeRetro, type Retro, type RetroSource } from '@/lib/utils/retro'
+import { recapRows, retroImage } from '@/lib/utils/retroImage'
 
 const INK = '#0d0e11'
 const LIME = '#c8f169'
@@ -18,7 +18,7 @@ interface Slide { id: string; bg: string; fg: string; body: ReactNode }
 const euros = (n: number) => fmt(Math.round(n))
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
-async function loadYear(workspaceId: string, year: number): Promise<WrappedSource> {
+async function loadYear(workspaceId: string, year: number): Promise<RetroSource> {
   const pb = createClient()
   const [monthRecords, fixedItems, transactions, envelopes] = await Promise.all([
     pb.collection('months').getFullList({ filter: pb.filter('workspace_id={:w} && month_key~{:y}', { w: workspaceId, y: `${year}-` }) }),
@@ -35,16 +35,16 @@ async function loadYear(workspaceId: string, year: number): Promise<WrappedSourc
 }
 
 function Kicker({ children }: { children: ReactNode }) {
-  return <p className="wrapped-in text-[18px] font-semibold leading-snug">{children}</p>
+  return <p className="retro-in text-[18px] font-semibold leading-snug">{children}</p>
 }
 function Big({ children, size = 60 }: { children: ReactNode; size?: number }) {
   return (
-    <p className="wrapped-in font-display font-bold leading-[1.02] [overflow-wrap:anywhere]"
+    <p className="retro-in font-display font-bold leading-[1.02] [overflow-wrap:anywhere]"
       style={{ fontSize: `min(${size}px, ${size / 4}vw)`, animationDelay: '.15s' }}>{children}</p>
   )
 }
 function Note({ children }: { children: ReactNode }) {
-  return <p className="wrapped-in text-[17px] font-medium leading-relaxed" style={{ animationDelay: '.45s' }}>{children}</p>
+  return <p className="retro-in text-[17px] font-medium leading-relaxed" style={{ animationDelay: '.45s' }}>{children}</p>
 }
 function Bars({ items }: { items: { label: string; value: number; strong: boolean }[] }) {
   const max = Math.max(...items.map(i => i.value), 1)
@@ -52,7 +52,7 @@ function Bars({ items }: { items: { label: string; value: number; strong: boolea
     <div aria-hidden="true" className="flex items-end gap-1.5 h-[170px]">
       {items.map((it, i) => (
         <div key={i} className="flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-2">
-          <div className="wrapped-bar w-full rounded-[6px] bg-current"
+          <div className="retro-bar w-full rounded-[6px] bg-current"
             style={{ height: `${Math.max(2, (it.value / max) * 82)}%`, opacity: it.strong ? 1 : 0.35, animationDelay: `${0.3 + i * 0.05}s` }} />
           <span className="text-[12px] font-bold">{it.label}</span>
         </div>
@@ -64,7 +64,7 @@ function Ranking({ rows }: { rows: { name: string; icon: string; total: number }
   return (
     <ol className="space-y-4">
       {rows.map((r, i) => (
-        <li key={r.name} className="wrapped-in" style={{ animationDelay: `${0.2 + i * 0.12}s` }}>
+        <li key={r.name} className="retro-in" style={{ animationDelay: `${0.2 + i * 0.12}s` }}>
           <div className="flex items-baseline gap-3 font-display font-bold" style={{ fontSize: i === 0 ? 28 : 20 }}>
             <span aria-hidden="true">{r.icon}</span>
             <span className="flex-1 min-w-0 truncate">{r.name}</span>
@@ -77,7 +77,7 @@ function Ranking({ rows }: { rows: { name: string; icon: string; total: number }
   )
 }
 
-function buildSlides(w: Wrapped): Slide[] {
+function buildSlides(w: Retro): Slide[] {
   const slides: Slide[] = [
     {
       id: 'intro', bg: LIME, fg: INK, body: <>
@@ -150,7 +150,7 @@ function buildSlides(w: Wrapped): Slide[] {
   slides.push({
     id: 'profile', bg: '#3b3fb6', fg: '#ffffff', body: <>
       <Kicker>Ton profil {w.year}</Kicker>
-      <p aria-hidden="true" className="wrapped-in text-[88px] leading-none">{w.profile.icon}</p>
+      <p aria-hidden="true" className="retro-in text-[88px] leading-none">{w.profile.icon}</p>
       <Big>{w.profile.title}</Big>
       <Note>{w.profile.reason}</Note>
     </>,
@@ -158,12 +158,12 @@ function buildSlides(w: Wrapped): Slide[] {
   return slides
 }
 
-function Recap({ w }: { w: Wrapped }) {
+function Recap({ w }: { w: Retro }) {
   const [showAmounts, setShowAmounts] = useState(false)
   const { saving, run } = useActions()
 
   async function share() {
-    const file = await wrappedImage(w, showAmounts)
+    const file = await retroImage(w, showAmounts)
     if (navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file] })
@@ -208,9 +208,9 @@ function Recap({ w }: { w: Wrapped }) {
   )
 }
 
-export default function WrappedShell({ workspaceId, year }: { workspaceId: string; year: number }) {
+export default function RetroShell({ workspaceId, year }: { workspaceId: string; year: number }) {
   const router = useRouter()
-  const [wrapped, setWrapped] = useState<Wrapped | null | undefined>(undefined) // undefined = en chargement
+  const [retro, setRetro] = useState<Retro | null | undefined>(undefined) // undefined = en chargement
   const [failed, setFailed] = useState(false)
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
@@ -219,14 +219,14 @@ export default function WrappedShell({ workspaceId, year }: { workspaceId: strin
   useEffect(() => {
     let alive = true
     loadYear(workspaceId, year)
-      .then(data => { if (alive) setWrapped(computeWrapped(data)) })
-      .catch(err => { console.error('Wrapped load error:', err); if (alive) setFailed(true) })
+      .then(data => { if (alive) setRetro(computeRetro(data)) })
+      .catch(err => { console.error('Retro load error:', err); if (alive) setFailed(true) })
     return () => { alive = false }
   }, [workspaceId, year])
 
-  const slides = useMemo<Slide[]>(() => wrapped
-    ? [...buildSlides(wrapped), { id: 'recap', bg: LIME, fg: INK, body: <Recap w={wrapped} /> }]
-    : [], [wrapped])
+  const slides = useMemo<Slide[]>(() => retro
+    ? [...buildSlides(retro), { id: 'recap', bg: LIME, fg: INK, body: <Recap w={retro} /> }]
+    : [], [retro])
   const last = slides.length - 1
 
   const close = useCallback(() => router.push('/budget'), [router])
@@ -259,7 +259,7 @@ export default function WrappedShell({ workspaceId, year }: { workspaceId: strin
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Wrapped ${year}`}
+    <div role="dialog" aria-modal="true" aria-label={`Rétro ${year}`}
       className="fixed inset-0 z-[75] select-none transition-colors duration-300"
       style={{ background: slide?.bg ?? INK, color: slide?.fg ?? '#ffffff', WebkitTouchCallout: 'none' }}>
       <div className="relative mx-auto h-full max-w-lg flex flex-col"
@@ -271,7 +271,7 @@ export default function WrappedShell({ workspaceId, year }: { workspaceId: strin
                 <span className="absolute inset-0 bg-current opacity-25" />
                 {i < index && <span className="absolute inset-0 bg-current" />}
                 {i === index && (
-                  <span className={`absolute inset-0 bg-current ${i < last ? 'wrapped-progress' : ''}`}
+                  <span className={`absolute inset-0 bg-current ${i < last ? 'retro-progress' : ''}`}
                     style={{ animationPlayState: paused ? 'paused' : 'running' }}
                     onAnimationEnd={() => go(1)} />
                 )}
@@ -279,7 +279,7 @@ export default function WrappedShell({ workspaceId, year }: { workspaceId: strin
             ))}
           </div>
           <div className="flex items-center justify-between h-14">
-            <span className="font-display text-[16px] font-bold">Moni Wrapped</span>
+            <span className="font-display text-[16px] font-bold">Moni Rétro</span>
             <button onClick={close} aria-label="Fermer" className="relative z-20 w-11 h-11 -mr-2 flex items-center justify-center"><X size={24} /></button>
           </div>
         </div>
@@ -298,9 +298,9 @@ export default function WrappedShell({ workspaceId, year }: { workspaceId: strin
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center gap-5 px-8 text-center">
             {failed ? <p role="alert" className="text-[16px]">Impossible de charger ton année. Vérifie ta connexion et réessaie.</p>
-              : wrapped === null ? <p className="text-[16px]">Aucune dépense enregistrée en {year}.</p>
+              : retro === null ? <p className="text-[16px]">Aucune dépense enregistrée en {year}.</p>
               : <Loader2 size={32} className="animate-spin" aria-label="Chargement" />}
-            {(failed || wrapped === null) && (
+            {(failed || retro === null) && (
               <button onClick={close} className="h-12 px-6 rounded-[14px] bg-accent text-accent-ink font-semibold">Retour au budget</button>
             )}
           </div>

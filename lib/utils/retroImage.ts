@@ -1,9 +1,9 @@
 import { fmt } from '@/lib/utils'
-import type { Wrapped } from '@/lib/utils/wrapped'
+import type { Retro } from '@/lib/utils/retro'
 
 // Lignes du récap, communes à la dernière page et à l'image partagée.
 // Sans les montants, l'image peut être envoyée sans dévoiler son budget.
-export function recapRows(w: Wrapped, showAmounts: boolean): [string, string][] {
+export function recapRows(w: Retro, showAmounts: boolean): [string, string][] {
   const amount = (text: string, value: number) => (showAmounts ? `${text} · ${fmt(value)}` : text)
   const rows: [string, string][] = [
     ['Dépenses', amount(`${w.count} opérations`, w.total)],
@@ -19,7 +19,7 @@ export function recapRows(w: Wrapped, showAmounts: boolean): [string, string][] 
   return rows
 }
 
-export async function wrappedImage(w: Wrapped, showAmounts: boolean): Promise<File> {
+export async function retroImage(w: Retro, showAmounts: boolean): Promise<File> {
   await document.fonts.ready
   const css = getComputedStyle(document.documentElement)
   // next/font déclare ses variables sur <html> ou <body> selon le layout
@@ -55,5 +55,5 @@ export async function wrappedImage(w: Wrapped, showAmounts: boolean): Promise<Fi
   text('Moni', H - 70, 44, 800, display, '#0d0e11')
 
   const blob = await new Promise<Blob>((ok, ko) => canvas.toBlob(b => (b ? ok(b) : ko(new Error('Image vide'))), 'image/png'))
-  return new File([blob], `moni-wrapped-${w.year}.png`, { type: 'image/png' })
+  return new File([blob], `moni-retro-${w.year}.png`, { type: 'image/png' })
 }
