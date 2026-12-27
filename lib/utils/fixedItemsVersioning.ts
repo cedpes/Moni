@@ -123,16 +123,25 @@ export async function saveFixedItemVersioned(
   // ── Récurrent → exceptionnel : on arrête le récurrent à partir de ce mois
   //    (historique conservé) et on crée un exceptionnel pour ce mois uniquement
   if (exceptional && !editItem.is_exceptional) {
-    await removeFixedItemFromMonth(pb, editItem, monthKey)
-    return pb.collection('fixed_items').create({
+    const created = await upsertFixedItem(pb, versionId(editItem.id, `x${monthKey}`), {
       ...payload, is_active: true, is_exceptional: true, start_month: exceptionalMonth, end_month: exceptionalMonth,
     })
+    await removeFixedItemFromMonth(pb, editItem, monthKey)
+    return created
   }
 
-  const amountChanged = Number(editItem.amount) !== Number(payload.amount)
-  const dayChanged = Number(editItem.due_day) !== Number(payload.due_day)
-  const annualChanged = formatAnnualMonths(parseAnnualMonths(editItem.annual_months)) !== formatAnnualMonths(parseAnnualMonths(payload.annual_months))
-  const startsThisMonth = (editItem.start_month || '') === monthKey
+  // On repart de la version en base : l'écran a pu rester sur une version déjà remplacée.
+  const current = await pb.collection('fixed_items').getOne<VersionedFixedItem>(editItem.id)
+  const nextId = versionId(editItem.id, monthKey)
+  if (!current.is_active || (current.end_month && current.end_month < monthKey)) {
+    // Déjà remplacée pour ce mois : on corrige la version qui l'a remplacée, sans en créer une autre
+    return pb.collection('fixed_items').update(nextId, payload)
+  }
+
+  const amountChanged = Number(current.amount) !== Number(payload.amount)
+  const dayChanged = Number(current.due_day) !== Number(payload.due_day)
+  const annualChanged = formatAnnualMonths(parseAnnualMonths(current.annual_months)) !== formatAnnualMonths(parseAnnualMonths(payload.annual_months))
+  const startsThisMonth = (current.start_month || '') === monthKey
 
   // Changement purement cosmétique (nom, icône, couleur) ou version créée ce mois-ci :
   // on met à jour en place, pas besoin de nouvelle version.
@@ -140,24 +149,79 @@ export async function saveFixedItemVersioned(
     return pb.collection('fixed_items').update(editItem.id, payload)
   }
 
-  // Changement de montant / date : on clôture l'ancienne version au mois précédent
-  // et on crée une nouvelle version à partir du mois affiché.
-  await pb.collection('fixed_items').update(editItem.id, { end_month: prevMonthKey(monthKey) })
-  const created = await pb.collection('fixed_items').create({
+  // Changement de montant / date : une nouvelle version démarre au mois affiché et
+  // l'ancienne s'arrête au mois précédent. Les deux vont ensemble : si l'ancienne ne peut
+  // pas être arrêtée, on retire la nouvelle pour ne pas compter le montant en double.
+  const created = await upsertFixedItem(pb, nextId, {
     ...payload,
     is_active: true,
     is_exceptional: false,
     start_month: monthKey,
-    end_month: editItem.end_month || '',
+    end_month: current.end_month || '',
   })
+  try {
+    await pb.collection('fixed_items').update(editItem.id, { end_month: prevMonthKey(monthKey) })
+  } catch (err) {
+    await pb.collection('fixed_items').update(created.id, { is_active: false }).catch(() => {})
+    throw err
+  }
 
-  // Reporter l'éventuel statut "reçu" du mois courant sur la nouvelle version
-  const statuses = await pb.collection('fixed_item_status').getFullList({
-    filter: pb.filter('fixed_item_id={:p0} && month_key>={:p1}', { p0: editItem.id, p1: monthKey }),
-  })
-  await Promise.all(statuses.map(s => pb.collection('fixed_item_status').update(s.id, { fixed_item_id: created.id })))
+  // Le montant est enregistré : un souci sur les coches "payé / reçu" ne doit pas le remettre en cause
+  try {
+    await moveStatuses(pb, editItem.id, created.id, monthKey)
+  } catch (err) {
+    console.error('Report du statut payé/reçu en échec :', err)
+  }
 
   return created
+}
+
+// Identifiant (15 caractères, format PocketBase) de la version d'un item qui démarre un mois
+// donné. Toujours le même pour un même item et un même mois : enregistrer deux fois ne peut
+// pas créer deux versions.
+export function versionId(itemId: string, monthKey: string): string {
+  const hash = (seed: number) => {
+    let h = seed
+    for (const c of `${itemId}:${monthKey}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193)
+    h ^= h >>> 15
+    h = Math.imul(h, 0x85ebca6b)
+    h ^= h >>> 13
+    return (h >>> 0).toString(36).padStart(7, '0')
+  }
+  return `v${hash(0x811c9dc5)}${hash(0x2f0b4c47)}`
+}
+
+async function upsertFixedItem(pb: PocketBase, id: string, data: Record<string, unknown>) {
+  try {
+    return await pb.collection('fixed_items').create({ id, ...data })
+  } catch (err) {
+    // 400 = identifiant déjà pris (enregistrement rejoué) ou données refusées
+    if ((err as { status?: number })?.status !== 400) throw err
+    try {
+      return await pb.collection('fixed_items').update(id, data)
+    } catch {
+      throw err
+    }
+  }
+}
+
+// Reporte les coches "payé / reçu" du mois (et des suivants) sur la nouvelle version.
+// Les règles d'accès interdisent de changer fixed_item_id : on recrée puis on supprime.
+async function moveStatuses(pb: PocketBase, fromId: string, toId: string, monthKey: string) {
+  const listOf = (id: string) => pb.collection('fixed_item_status').getFullList({
+    filter: pb.filter('fixed_item_id={:p0} && month_key>={:p1}', { p0: id, p1: monthKey }),
+  })
+  const [from, to] = await Promise.all([listOf(fromId), listOf(toId)])
+  const already = new Set(to.map(s => s.month_key))
+  await Promise.all(from.map(async s => {
+    if (!already.has(s.month_key)) {
+      await pb.collection('fixed_item_status').create({
+        fixed_item_id: toId, workspace_id: s.workspace_id, month_key: s.month_key,
+        is_done: s.is_done, done_at: s.done_at || null,
+      })
+    }
+    await pb.collection('fixed_item_status').delete(s.id)
+  }))
 }
 
 // Suppression depuis le mois affiché : le revenu disparaît à partir de ce mois,

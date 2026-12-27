@@ -222,3 +222,8 @@ export function nextPayday(
   const days = Math.max(1, Math.round((date.getTime() - start.getTime()) / 86_400_000))
   return { date, days }
 }
+
+// À passer à .catch() : l'enregistrement visé a déjà été supprimé, il n'y a rien à faire.
+export function ignoreMissing(err: unknown) {
+  if ((err as { status?: number })?.status !== 404) throw err
+}

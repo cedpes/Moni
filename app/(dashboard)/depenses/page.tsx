@@ -1,17 +1,8 @@
-import { createClient } from '@/lib/pocketbase/server'
-import { redirect } from 'next/navigation'
+import { requireWorkspace } from '@/lib/pocketbase/session'
 import DepensesShell from '@/components/features/depenses/DepensesShell'
 
 export default async function DepensesPage() {
-  const pb = await createClient()
-  if (!pb.authStore.isValid || !pb.authStore.record) redirect('/login')
-  const user = pb.authStore.record
-
-  const memberships = await pb.collection('workspace_members').getFullList({
-    filter: pb.filter('user_id={:p0}', { p0: user.id }),
-  })
-  const workspaceId: string | null = memberships[0]?.workspace_id ?? null
-  if (!workspaceId) redirect('/login')
+  const { pb, user, workspaceId } = await requireWorkspace()
 
   let categories = await pb.collection('categories').getFullList({
     filter: pb.filter('workspace_id={:p0}', { p0: workspaceId }),

@@ -9,8 +9,14 @@ export function createClient() {
 
   pb = new PocketBase(process.env.NEXT_PUBLIC_POCKETBASE_URL!)
 
+  // Par défaut le SDK annule une requête dès qu'une autre part sur la même collection, même
+  // avec un filtre différent : deux composants qui chargent en même temps s'annulaient l'un
+  // l'autre et l'écran gardait les anciens montants. Les écrans ignorent eux-mêmes les
+  // réponses dépassées.
+  pb.autoCancellation(false)
+
   // Garde le cookie `pb_auth` synchronisé à chaque changement d'auth (login/logout/refresh)
-  // pour que le client SSR (lib/pocketbase/server.ts) puisse lire la session.
+  // pour que le client SSR (lib/pocketbase/session.ts) puisse lire la session.
   pb.authStore.onChange(() => {
     document.cookie = pb!.authStore.exportToCookie({
       httpOnly: false,

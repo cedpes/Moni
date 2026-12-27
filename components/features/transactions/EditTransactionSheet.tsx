@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { isDateInMonth } from '@/lib/utils'
 import BottomSheet from '@/components/ui/BottomSheet'
 
@@ -59,6 +60,7 @@ function EditForm({ tx, monthKey, onClose, onSaved, mode, categories = [], store
   const [amount, setAmount] = useState(String(tx.amount ?? ''))
   const [date, setDate] = useState(dayOf(tx.date))
   const [catId, setCatId] = useState(tx.category_id ?? '')
+  const { run } = useActions()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -172,7 +174,7 @@ function EditForm({ tx, monthKey, onClose, onSaved, mode, categories = [], store
       )}
       {error && <p role="alert" className="text-[13px] text-negative">{error}</p>}
 
-      <button onClick={save} disabled={saving}
+      <button onClick={() => run('edit', save)} disabled={saving}
         className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98] transition-all">
         {saving && <Loader2 size={16} className="animate-spin" />}Enregistrer les modifications
       </button>

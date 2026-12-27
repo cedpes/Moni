@@ -1,9 +1,49 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
 import { getMonthLabel, fixedItemMonthlyAmount } from '@/lib/utils'
 import { fixedItemsForMonth, shouldAutoClose, toSnapshot } from '@/lib/utils/monthLock'
+
+interface MonthData {
+  month: any
+  envelopes: any[]
+  transactions: any[]
+  planned: any[]
+  fixedItems: any[]
+  fixedItemStatuses: any[]
+}
+
+const EMPTY: MonthData = { month: null, envelopes: [], transactions: [], planned: [], fixedItems: [], fixedItemStatuses: [] }
+
+const DEFAULT_ENVELOPES = [
+  { slug: 'charges', name: 'Charges fixes', icon: '🏠', position: 0 },
+  { slug: 'plaisir', name: 'Plaisir', icon: '✨', position: 1 },
+  { slug: 'epargne', name: 'Épargne', icon: '💰', position: 2 },
+  { slug: 'courses', name: 'Courses', icon: '🛒', position: 3 },
+]
+
+// Dernières données connues par mois (mémoire de l'onglet uniquement) : on les affiche
+// tout de suite en changeant de page ou de mois, puis on les rafraîchit en arrière-plan.
+const cache = new Map<string, MonthData>()
+
+// Créations en cours ou faites : deux chargements simultanés ne doivent pas créer deux
+// fois le même mois ou les mêmes enveloppes.
+const creations = new Map<string, Promise<any>>()
+
+function createOnce<T>(key: string, create: () => Promise<T>): Promise<T> {
+  const pending = creations.get(key)
+  if (pending) return pending
+  const promise = create()
+  creations.set(key, promise)
+  promise.catch(() => creations.delete(key))
+  return promise
+}
+
+export function clearMonthCache() {
+  cache.clear()
+  creations.clear()
+}
 
 // Ajoute un alias `.categories` (compatible avec l'ancien embed Supabase `*, categories(name, icon)`)
 // à partir de la relation PocketBase `expand.category_id`.
@@ -11,147 +51,129 @@ function withCategoryAlias(record: any) {
   return { ...record, categories: record.expand?.category_id ?? null }
 }
 
+// Enregistre une valeur dérivée (recalculée à chaque chargement) sans bloquer l'affichage.
+function saveDerived(collection: string, id: string, data: Record<string, unknown>) {
+  createClient().collection(collection).update(id, data)
+    .catch(err => console.error(`Synchronisation ${collection} en échec :`, err))
+}
+
+async function loadMonth(monthKey: string, workspaceId: string, isLatest: () => boolean): Promise<MonthData> {
+  const pb = createClient()
+  const key = `${workspaceId}:${monthKey}`
+  const ofMonth = pb.filter('month_id.workspace_id={:p0} && month_id.month_key={:p1}', { p0: workspaceId, p1: monthKey })
+  const ofWorkspaceMonth = pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey })
+
+  // Tout en parallèle, sans attendre l'identifiant du mois : un seul aller-retour
+  const [months, envs, txs, pln, allFixed, statuses] = await Promise.all([
+    pb.collection('months').getFullList({ filter: ofWorkspaceMonth }),
+    pb.collection('envelopes').getFullList({ filter: ofMonth, sort: 'position' }),
+    pb.collection('transactions').getFullList({ filter: ofMonth, sort: '-date', expand: 'category_id' }),
+    pb.collection('planned_expenses').getFullList({ filter: ofMonth, sort: 'position', expand: 'category_id' }),
+    pb.collection('fixed_items').getFullList({ filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }) }),
+    pb.collection('fixed_item_status').getFullList({ filter: ofWorkspaceMonth }),
+  ])
+
+  let m: any = months[0] ?? await createOnce(`month:${key}`, () => pb.collection('months').create({
+    workspace_id: workspaceId,
+    month_key: monthKey,
+    label: getMonthLabel(monthKey),
+    income: 0,
+    courses_budget: 0,
+    courses_weekly_budget: 0,
+  }))
+  const inMonth = (r: any) => r.month_id === m.id
+
+  // Items fixes du mois : copie figée si le mois est clôturé, sinon les versions valables ce mois-ci
+  const fixed = fixedItemsForMonth(m, allFixed as any[], monthKey)
+
+  // Auto-clôture d'un mois passé ouvert pour la première fois : on fige ses revenus/charges
+  if (shouldAutoClose(m, monthKey)) {
+    m = await pb.collection('months').update(m.id, {
+      is_closed: true, closed_at: new Date().toISOString(), fixed_snapshot: toSnapshot(fixed),
+    })
+  }
+
+  // Calculer le total des charges/revenus fixes (les items hebdomadaires comptent 4 ou 5 fois selon le mois)
+  const totalOf = (type: string) => fixed.filter((f: any) => f.type === type)
+    .reduce((s: number, f: any) => s + fixedItemMonthlyAmount(f, monthKey), 0)
+  const chargesTotal = totalOf('charge')
+  const incomeTotal = totalOf('income')
+
+  // Créer les enveloppes système manquantes (nouveau mois, ou mois antérieur à l'ajout d'une enveloppe)
+  let envList: any[] = envs.filter(inMonth)
+  const missing = DEFAULT_ENVELOPES.filter(d => !envList.some((e: any) => e.slug === d.slug))
+  if (missing.length > 0) {
+    const created = await Promise.all(missing.map(d => createOnce(`envelope:${m.id}:${d.slug}`, () =>
+      pb.collection('envelopes').create({ month_id: m.id, ...d, budget: 0, is_system: true })
+    )))
+    envList = [...envList, ...created].sort((a: any, b: any) => a.position - b.position)
+  }
+
+  // Budgets dérivés :
+  // - charges = total des charges fixes ;
+  // - courses = budget prévisionnel réglé sur la page Courses (month.courses_budget) ;
+  // - épargne = montant défini manuellement, jamais recalculé ;
+  // - plaisir = ce qu'il reste une fois charges, épargne et courses retirés du revenu.
+  const coursesBudget = m.courses_budget ?? 0
+  const epargneBudget = envList.find((e: any) => e.slug === 'epargne')?.budget ?? 0
+  const derived: Record<string, number> = {
+    charges: chargesTotal,
+    courses: coursesBudget,
+    plaisir: Math.max(0, incomeTotal - chargesTotal - epargneBudget - coursesBudget),
+  }
+  const latest = isLatest()
+  const synced = new Set<string>()
+  envList = envList.map((e: any) => {
+    const budget = derived[e.slug]
+    if (budget === undefined || synced.has(e.slug)) return e
+    synced.add(e.slug)
+    if (e.budget === budget) return e
+    if (latest) saveDerived('envelopes', e.id, { budget })
+    return { ...e, budget }
+  })
+  if (m.income !== incomeTotal) {
+    if (latest) saveDerived('months', m.id, { income: incomeTotal })
+    m = { ...m, income: incomeTotal }
+  }
+
+  return {
+    month: m,
+    envelopes: envList,
+    transactions: txs.filter(inMonth).map(withCategoryAlias),
+    planned: pln.filter(inMonth).map(withCategoryAlias),
+    fixedItems: fixed,
+    fixedItemStatuses: statuses,
+  }
+}
+
 export function useMonthData(monthKey: string, workspaceId: string) {
-  const [month, setMonth] = useState<any>(null)
-  const [envelopes, setEnvelopes] = useState<any[]>([])
-  const [transactions, setTransactions] = useState<any[]>([])
-  const [planned, setPlanned] = useState<any[]>([])
-  const [fixedItems, setFixedItems] = useState<any[]>([])
-  const [fixedItemStatuses, setFixedItemStatuses] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const key = `${workspaceId}:${monthKey}`
+  // L'état garde la clé du mois chargé : jamais les données d'un mois sous le titre d'un autre
+  const [state, setState] = useState<{ key: string; data: MonthData | null; error: string | null }>(
+    () => ({ key, data: cache.get(key) ?? null, error: null })
+  )
+  const requestId = useRef(0)
 
   const fetchData = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+    const id = ++requestId.current
+    const isLatest = () => id === requestId.current
     try {
-      const pb = createClient()
-
-      // Chercher ou créer le mois
-      const months = await pb.collection('months').getFullList({
-        filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }),
-      })
-
-      let m: any = months[0] ?? null
-
-      if (!m) {
-        m = await pb.collection('months').create({
-          workspace_id: workspaceId,
-          month_key: monthKey,
-          label: getMonthLabel(monthKey),
-          income: 0,
-          courses_budget: 0,
-          courses_weekly_budget: 0,
-        })
-
-        if (m) {
-          await Promise.all([
-            pb.collection('envelopes').create({ month_id: m.id, slug: 'charges', name: 'Charges fixes', icon: '🏠', budget: 0, is_system: true, position: 0 }),
-            pb.collection('envelopes').create({ month_id: m.id, slug: 'plaisir',  name: 'Plaisir',      icon: '✨', budget: 0, is_system: true, position: 1 }),
-            pb.collection('envelopes').create({ month_id: m.id, slug: 'epargne',  name: 'Épargne',      icon: '💰', budget: 0, is_system: true, position: 2 }),
-            pb.collection('envelopes').create({ month_id: m.id, slug: 'courses',  name: 'Courses',      icon: '🛒', budget: 0, is_system: true, position: 3 }),
-          ])
-        }
-      }
-
-      if (!m) { setLoading(false); return }
-
-      // Charger tout en parallèle
-      const [envs, txs, pln, allFixed, statuses] = await Promise.all([
-        pb.collection('envelopes').getFullList({ filter: pb.filter('month_id={:p0}', { p0: m.id }), sort: 'position' }),
-        pb.collection('transactions').getFullList({ filter: pb.filter('month_id={:p0}', { p0: m.id }), sort: '-date', expand: 'category_id' }),
-        pb.collection('planned_expenses').getFullList({ filter: pb.filter('month_id={:p0}', { p0: m.id }), sort: 'position', expand: 'category_id' }),
-        pb.collection('fixed_items').getFullList({ filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }) }),
-        pb.collection('fixed_item_status').getFullList({ filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }) }),
-      ])
-
-      // Items fixes du mois : copie figée si le mois est clôturé, sinon les versions valables ce mois-ci
-      const fixed = fixedItemsForMonth(m, (allFixed ?? []) as any[], monthKey)
-
-      // Auto-clôture d'un mois passé ouvert pour la première fois : on fige ses revenus/charges
-      if (shouldAutoClose(m, monthKey)) {
-        const snapshot = toSnapshot(fixed)
-        m = await pb.collection('months').update(m.id, {
-          is_closed: true, closed_at: new Date().toISOString(), fixed_snapshot: snapshot,
-        })
-      }
-
-      // Calculer le total des charges/revenus fixes (les items hebdomadaires comptent 4 ou 5 fois selon le mois)
-      const chargesTotal = (fixed ?? []).filter((f: any) => f.type === 'charge')
-        .reduce((s: number, f: any) => s + fixedItemMonthlyAmount(f, monthKey), 0)
-      const incomeTotal = (fixed ?? []).filter((f: any) => f.type === 'income')
-        .reduce((s: number, f: any) => s + fixedItemMonthlyAmount(f, monthKey), 0)
-
-      // Rattraper les enveloppes système manquantes (ex: mois créés avant l'ajout d'une enveloppe comme "épargne")
-      const DEFAULT_ENVELOPES = [
-        { slug: 'charges', name: 'Charges fixes', icon: '🏠', position: 0 },
-        { slug: 'plaisir', name: 'Plaisir', icon: '✨', position: 1 },
-        { slug: 'epargne', name: 'Épargne', icon: '💰', position: 2 },
-        { slug: 'courses', name: 'Courses', icon: '🛒', position: 3 },
-      ]
-      let envList: any[] = envs ?? []
-      const missingEnvelopes = DEFAULT_ENVELOPES.filter(d => !envList.some((e: any) => e.slug === d.slug))
-      if (missingEnvelopes.length > 0) {
-        const created = await Promise.all(missingEnvelopes.map(d =>
-          pb.collection('envelopes').create({
-            month_id: m.id, slug: d.slug, name: d.name, icon: d.icon,
-            budget: 0, is_system: true, position: d.position,
-          })
-        ))
-        envList = [...envList, ...created].sort((a: any, b: any) => a.position - b.position)
-      }
-
-      // Mettre à jour l'enveloppe charges fixes et le revenu du mois automatiquement
-      const chargesEnv: any = envList.find((e: any) => e.slug === 'charges')
-      if (chargesEnv && chargesEnv.budget !== chargesTotal) {
-        await pb.collection('envelopes').update(chargesEnv.id, { budget: chargesTotal })
-        chargesEnv.budget = chargesTotal
-      }
-
-      // Mettre à jour le revenu mensuel
-      if (m.income !== incomeTotal) {
-        await pb.collection('months').update(m.id, { income: incomeTotal })
-        m = { ...m, income: incomeTotal }
-      }
-
-      // Synchroniser l'enveloppe "courses" avec le budget prévisionnel défini sur la page Courses
-      // (source de vérité = month.courses_budget, réglé via l'icône réglages de la page Courses).
-      // Le "restant" de l'enveloppe se base ensuite sur les vraies transactions (passages).
-      const coursesEnv: any = envList.find((e: any) => e.slug === 'courses')
-      const coursesBudget = m.courses_budget ?? 0
-      if (coursesEnv && coursesEnv.budget !== coursesBudget) {
-        await pb.collection('envelopes').update(coursesEnv.id, { budget: coursesBudget })
-        coursesEnv.budget = coursesBudget
-      }
-
-      // L'épargne reste un montant défini manuellement (objectif d'épargne du mois) ;
-      // elle est déduite du revenu au même titre que les charges et les courses.
-      const epargneEnv: any = envList.find((e: any) => e.slug === 'epargne')
-      const epargneBudget = epargneEnv?.budget ?? 0
-
-      // Plaisir = ce qu'il reste une fois charges fixes, épargne et courses retirés du revenu
-      const plaisirEnv: any = envList.find((e: any) => e.slug === 'plaisir')
-      const plaisirAuto = Math.max(0, incomeTotal - chargesTotal - epargneBudget - coursesBudget)
-      if (plaisirEnv && plaisirEnv.budget !== plaisirAuto) {
-        await pb.collection('envelopes').update(plaisirEnv.id, { budget: plaisirAuto })
-        plaisirEnv.budget = plaisirAuto
-      }
-
-      setMonth(m)
-      setEnvelopes(envList)
-      setTransactions((txs ?? []).map(withCategoryAlias))
-      setPlanned((pln ?? []).map(withCategoryAlias))
-      setFixedItems(fixed ?? [])
-      setFixedItemStatuses(statuses ?? [])
+      const data = await loadMonth(monthKey, workspaceId, isLatest)
+      // Une réponse dépassée par une demande plus récente est ignorée
+      if (!isLatest()) return
+      cache.set(key, data)
+      setState({ key, data, error: null })
     } catch (err: any) {
       console.error('useMonthData fetchData error:', err)
-      setError(err?.message ?? 'Erreur de chargement des données')
-    } finally {
-      setLoading(false)
+      if (!isLatest()) return
+      setState({ key, data: cache.get(key) ?? null, error: err?.message ?? 'Erreur de chargement des données' })
     }
-  }, [monthKey, workspaceId])
+  }, [key, monthKey, workspaceId])
 
-  useEffect(() => { fetchData() }, [fetchData])
+  useEffect(() => {
+    fetchData()
+    return () => { requestId.current++ }
+  }, [fetchData])
 
   // Une opération ajoutée ailleurs (ajout rapide de la barre de navigation) : on recharge.
   useEffect(() => {
@@ -160,5 +182,9 @@ export function useMonthData(monthKey: string, workspaceId: string) {
     return () => window.removeEventListener('moni:data-changed', onChange)
   }, [fetchData])
 
-  return { month, envelopes, transactions, planned, fixedItems, fixedItemStatuses, loading, error, refetch: fetchData }
+  const current = state.key === key
+  const data = (current ? state.data : null) ?? cache.get(key) ?? null
+  const error = current ? state.error : null
+
+  return { ...(data ?? EMPTY), loading: !data && !error, error, refetch: fetchData }
 }

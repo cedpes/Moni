@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, fixedItemMonthlyAmount, isWeeklyDueDay, isoWeekdayFromDueDay, weeklyDueDay, WEEKDAY_NAMES, countWeekdayOccurrences, getMonthLabel, tileBg } from '@/lib/utils'
 import { filterFixedItemsForMonth, saveFixedItemVersioned, removeFixedItemFromMonth, prevMonthKey, parseAnnualMonths, formatAnnualMonths, addMonths, isFixedItemActiveInMonth, MONTH_NAMES_SHORT, type VersionedFixedItem } from '@/lib/utils/fixedItemsVersioning'
 import MonthPicker from '@/components/ui/MonthPicker'
@@ -47,7 +48,7 @@ export default function RevenusShell({ workspaceId }: Props) {
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [editItem, setEditItem] = useState<Income | null>(null)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
   const [showPct, setShowPct] = useState(false)
 
   const [fName, setFName] = useState('')
@@ -64,29 +65,28 @@ export default function RevenusShell({ workspaceId }: Props) {
   const [closePrompt, setClosePrompt] = useState<{ monthKey: string; month: any } | null>(null)
   const [closingPrev, setClosingPrev] = useState(false)
 
+  const requestId = useRef(0)
   async function fetchData() {
-    setLoading(true)
+    const id = ++requestId.current
     try {
       const pb = createClient()
       const [incomes, monthStatuses] = await Promise.all([
         pb.collection('fixed_items').getFullList({ filter: pb.filter('workspace_id={:p0} && type="income" && is_active=true', { p0: workspaceId }), sort: 'due_day' }),
         pb.collection('fixed_item_status').getFullList({ filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }) }),
       ])
+      if (id !== requestId.current) return
       // Seuls les revenus valables pour le mois affiché (historique préservé)
       setItems(filterFixedItemsForMonth((incomes ?? []) as any, monthKey))
       setAllIncomes((incomes ?? []) as any)
       setStatuses((monthStatuses ?? []) as any)
     } catch (err: any) {
-      // Ignore les annulations automatiques du SDK PocketBase (changement rapide de mois) ;
-      // ce ne sont pas de vraies erreurs, il ne faut juste pas rester bloqué en chargement.
-      if (err?.isAbort) return
       console.error('RevenusShell fetchData error:', err)
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }
 
-  useEffect(() => { fetchData() }, [monthKey, workspaceId])
+  useEffect(() => { setLoading(true); fetchData() }, [monthKey, workspaceId])
 
   function isDone(id: string) {
     return statuses.find(s => s.fixed_item_id === id)?.is_done ?? false
@@ -96,15 +96,16 @@ export default function RevenusShell({ workspaceId }: Props) {
     const pb = createClient()
     const current = isDone(item.id)
     const existing = statuses.find(s => s.fixed_item_id === item.id)
+    let createdId: string | undefined
     if (existing?.id) {
       await pb.collection('fixed_item_status').update(existing.id, { is_done: !current, done_at: !current ? new Date().toISOString() : null })
     } else {
-      await pb.collection('fixed_item_status').create({ fixed_item_id: item.id, workspace_id: workspaceId, month_key: monthKey, is_done: !current, done_at: !current ? new Date().toISOString() : null })
+      createdId = (await pb.collection('fixed_item_status').create({ fixed_item_id: item.id, workspace_id: workspaceId, month_key: monthKey, is_done: !current, done_at: !current ? new Date().toISOString() : null })).id
     }
     setStatuses(prev => {
       const exists = prev.find(s => s.fixed_item_id === item.id)
       if (exists) return prev.map(s => s.fixed_item_id === item.id ? { ...s, is_done: !current } : s)
-      return [...prev, { fixed_item_id: item.id, is_done: !current }]
+      return [...prev, { fixed_item_id: item.id, id: createdId, is_done: !current }]
     })
 
     // Revenu mensuel coché "reçu" : si le mois précédent est encore ouvert, on propose de le clôturer
@@ -161,7 +162,6 @@ export default function RevenusShell({ workspaceId }: Props) {
     if (!fName.trim() || !fAmount) return
     if (fFrequency !== 'weekly' && !fDay) return
     if (fFrequency === 'annual' && fAnnualMonths.length === 0) return
-    setSaving(true)
     try {
       const pb = createClient()
       const payload = {
@@ -179,10 +179,8 @@ export default function RevenusShell({ workspaceId }: Props) {
       if (fFrequency === 'exceptional' && fTargetMonth !== monthKey) setSavedNote(`${fName.trim()} programmé sur ${getMonthLabel(fTargetMonth)}`)
       else if (fFrequency === 'annual' && !fAnnualMonths.includes(Number(monthKey.slice(5, 7)))) setSavedNote(`${fName.trim()} programmé chaque année en ${fAnnualMonths.map(m => MONTH_NAMES_SHORT[m - 1]).join(' et ')}`)
       else setSavedNote('')
-    } catch (err) {
-      console.error('RevenusShell saveItem error:', err)
     } finally {
-      setSaving(false); fetchData()
+      fetchData()
     }
   }
 
@@ -245,13 +243,13 @@ export default function RevenusShell({ workspaceId }: Props) {
         </button>
         <div className="flex items-center gap-2 flex-shrink-0">
           {!readOnly && (
-            <button onClick={() => deleteItem(item)} aria-label={`Supprimer ${item.name}`}
+            <button onClick={() => run(`delete:${item.id}`, () => deleteItem(item))} aria-label={`Supprimer ${item.name}`}
               className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center">
               <X size={11} color="var(--text-secondary)" />
             </button>
           )}
           {!weekly && (
-            <button onClick={() => toggleDone(item)} aria-pressed={done}
+            <button onClick={() => run(`toggle:${item.id}`, () => toggleDone(item))} aria-pressed={done}
               aria-label={done ? `${item.name} reçu, annuler` : `Marquer ${item.name} comme reçu`}
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${done ? 'bg-positive' : 'bg-[var(--bg-surface-2)] border border-[var(--border-default)]'}`}>
               <Check size={14} color={done ? 'var(--on-positive)' : 'var(--text-tertiary)'} strokeWidth={2.5} />
@@ -483,7 +481,7 @@ export default function RevenusShell({ workspaceId }: Props) {
                   Un changement de montant ou de date s&apos;applique à partir de {getMonthLabel(monthKey)}. Les mois précédents gardent l&apos;ancien montant.
                 </p>
               )}
-              <button onClick={saveItem} disabled={saving || !fName || !fAmount || (fFrequency !== 'weekly' && !fDay) || (fFrequency === 'annual' && fAnnualMonths.length === 0)}
+              <button onClick={() => run('save', saveItem)} disabled={saving || !fName || !fAmount || (fFrequency !== 'weekly' && !fDay) || (fFrequency === 'annual' && fAnnualMonths.length === 0)}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editItem ? 'Enregistrer' : 'Ajouter'}

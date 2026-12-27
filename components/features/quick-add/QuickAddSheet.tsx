@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import type { RecordModel } from 'pocketbase'
 import { Loader2, Lock, Delete } from 'lucide-react'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { useMonth } from '@/lib/context/MonthContext'
 import { defaultDateForMonth, isDateInMonth, fmt } from '@/lib/utils'
 import { isMonthClosed } from '@/lib/utils/monthLock'
@@ -56,6 +57,7 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
   const [label, setLabel] = useState('')
   const [catId, setCatId] = useState('')
   const [date, setDate] = useState(() => defaultDateForMonth(monthKey))
+  const { run } = useActions()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
@@ -208,7 +210,7 @@ function QuickAddForm({ onClose }: { onClose: () => void }) {
 
       {saveError && <p role="alert" className="text-[13px] text-negative text-center">{saveError}</p>}
 
-      <button onClick={save} disabled={!canSave}
+      <button onClick={() => run('add', save)} disabled={!canSave}
         className="h-14 rounded-[18px] bg-accent text-accent-ink text-[16px] font-bold flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.98] transition-transform">
         {saving && <Loader2 size={18} className="animate-spin" />}
         Enregistrer

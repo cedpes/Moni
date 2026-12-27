@@ -1,10 +1,11 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { useMonthData } from '@/hooks/useMonthData'
 import { createClient } from '@/lib/pocketbase/client'
-import { fmt, getWeeksOfMonth, fixedItemAmountForWeek, defaultDateForMonth, tileBg } from '@/lib/utils'
+import { useActions } from '@/hooks/useActions'
+import { ignoreMissing, fmt, getWeeksOfMonth, fixedItemAmountForWeek, defaultDateForMonth, tileBg } from '@/lib/utils'
 import MonthPicker from '@/components/ui/MonthPicker'
 import MonthLockBanner from '@/components/ui/MonthLockBanner'
 import { useMonthLock } from '@/lib/utils/monthLock'
@@ -109,6 +110,7 @@ function CouranteTab({ monthKey, month, envelopes, planned, transactions, fixedI
   workspaceId: string; userId: string; monthKey: string
   month: any; envelopes: any[]; planned: any[]; transactions: any[]; fixedItems: any[]; categories: any[]; loading: boolean; refetch: () => void
 }) {
+  const { run } = useActions()
   const [deleting, setDeleting] = useState<string | null>(null)
   const [editing, setEditing] = useState<any | null>(null)
   const [viewMode, setViewMode] = useState<'mensuel' | 'hebdomadaire'>('mensuel')
@@ -168,7 +170,7 @@ function CouranteTab({ monthKey, month, envelopes, planned, transactions, fixedI
     setDeleting(id)
     const pb = createClient()
     await pb.collection('transactions').delete(id)
-    setDeleting(null); refetch()
+    refetch()
   }
 
   return (
@@ -217,7 +219,7 @@ function CouranteTab({ monthKey, month, envelopes, planned, transactions, fixedI
             <div className="bg-[var(--bg-surface)] rounded-[20px] overflow-hidden">
               {courantes.map((t: any, i: number) => (
                 <TxRow key={t.id} t={t} isLast={i === courantes.length - 1}
-                  deleting={deleting === t.id} onDelete={() => deleteTransaction(t.id)} onEdit={() => setEditing(t)} />
+                  deleting={deleting === t.id} onDelete={() => run(`delete:${t.id}`, () => deleteTransaction(t.id), () => setDeleting(null))} onEdit={() => setEditing(t)} />
               ))}
             </div>
           ) : (
@@ -236,7 +238,7 @@ function CouranteTab({ monthKey, month, envelopes, planned, transactions, fixedI
                   ) : (
                     w.transactions.map((t: any, i: number) => (
                       <TxRow key={t.id} t={t} isLast={i === w.transactions.length - 1}
-                        deleting={deleting === t.id} onDelete={() => deleteTransaction(t.id)} onEdit={() => setEditing(t)} />
+                        deleting={deleting === t.id} onDelete={() => run(`delete:${t.id}`, () => deleteTransaction(t.id), () => setDeleting(null))} onEdit={() => setEditing(t)} />
                     ))
                   )}
                 </div>
@@ -293,32 +295,33 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [editItem, setEditItem] = useState<Charge | null>(null)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
 
   const [fName, setFName] = useState('')
   const [fAmount, setFAmount] = useState('')
   const [fDay, setFDay] = useState('')
   const [fCategory, setFCategory] = useState('Autre')
 
+  const requestId = useRef(0)
   async function fetchData() {
-    setLoading(true)
+    const id = ++requestId.current
     try {
       const pb = createClient()
       const [charges, monthStatuses] = await Promise.all([
         pb.collection('fixed_items').getFullList({ filter: pb.filter('workspace_id={:p0} && type="charge" && is_active=true', { p0: workspaceId }), sort: 'due_day' }),
         pb.collection('fixed_item_status').getFullList({ filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }) }),
       ])
+      if (id !== requestId.current) return
       setItems((charges ?? []) as any)
       setStatuses((monthStatuses ?? []) as any)
     } catch (err: any) {
-      if (err?.isAbort) return
       console.error('FixeTab fetchData error:', err)
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }
 
-  useEffect(() => { fetchData() }, [monthKey, workspaceId])
+  useEffect(() => { setLoading(true); fetchData() }, [monthKey, workspaceId])
 
   function isDone(id: string) {
     return statuses.find(s => s.fixed_item_id === id)?.is_done ?? false
@@ -328,15 +331,16 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
     const pb = createClient()
     const current = isDone(item.id)
     const existing = statuses.find(s => s.fixed_item_id === item.id)
+    let createdId: string | undefined
     if (existing?.id) {
       await pb.collection('fixed_item_status').update(existing.id, { is_done: !current, done_at: !current ? new Date().toISOString() : null })
     } else {
-      await pb.collection('fixed_item_status').create({ fixed_item_id: item.id, workspace_id: workspaceId, month_key: monthKey, is_done: !current, done_at: !current ? new Date().toISOString() : null })
+      createdId = (await pb.collection('fixed_item_status').create({ fixed_item_id: item.id, workspace_id: workspaceId, month_key: monthKey, is_done: !current, done_at: !current ? new Date().toISOString() : null })).id
     }
     setStatuses(prev => {
       const exists = prev.find(s => s.fixed_item_id === item.id)
       if (exists) return prev.map(s => s.fixed_item_id === item.id ? { ...s, is_done: !current } : s)
-      return [...prev, { fixed_item_id: item.id, is_done: !current }]
+      return [...prev, { fixed_item_id: item.id, id: createdId, is_done: !current }]
     })
   }
 
@@ -353,7 +357,6 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
 
   async function saveItem() {
     if (!fName.trim() || !fAmount || !fDay) return
-    setSaving(true)
     const pb = createClient()
     const cat = CATEGORIES.find(c => c.id === fCategory)
     const payload = {
@@ -366,10 +369,8 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
       // Historisé : un changement de montant/date s'applique à partir du mois affiché
       await saveFixedItemVersioned(pb, { editItem: editItem as VersionedFixedItem | null, payload, monthKey })
       setShowModal(false)
-    } catch (err) {
-      console.error('FixeTab saveItem error:', err)
     } finally {
-      setSaving(false); fetchData(); onLockChange()
+      fetchData(); onLockChange()
     }
   }
 
@@ -431,12 +432,12 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
                   </button>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     {!readOnly && (
-                      <button onClick={() => deleteItem(item.id)} aria-label={`Supprimer ${item.name}`}
+                      <button onClick={() => run(`delete:${item.id}`, () => deleteItem(item.id))} aria-label={`Supprimer ${item.name}`}
                         className="w-7 h-7 rounded-full bg-[var(--bg-surface-2)] flex items-center justify-center">
                         <X size={11} color="var(--text-secondary)" />
                       </button>
                     )}
-                    <button onClick={() => toggleDone(item)} aria-pressed={done}
+                    <button onClick={() => run(`toggle:${item.id}`, () => toggleDone(item))} aria-pressed={done}
                       aria-label={done ? `${item.name} payé, annuler` : `Marquer ${item.name} comme payé`}
                       className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${done ? 'bg-positive' : 'bg-[var(--bg-surface-2)] border border-[var(--border-default)]'}`}>
                       <Check size={14} color={done ? 'var(--on-positive)' : 'var(--text-tertiary)'} strokeWidth={2.5} />
@@ -505,7 +506,7 @@ function FixeTab({ workspaceId, monthKey, parentMonth, onLockChange }: { workspa
                   Un changement de montant ou de jour s&apos;applique à partir de ce mois. Les mois précédents gardent l&apos;ancien montant.
                 </p>
               )}
-              <button onClick={saveItem} disabled={saving || !fName || !fAmount || !fDay}
+              <button onClick={() => run('save', saveItem)} disabled={saving || !fName || !fAmount || !fDay}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editItem ? 'Enregistrer' : 'Ajouter'}
@@ -526,7 +527,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
   month: any; envelopes: any[]; planned: any[]; fixedItems: any[]; transactions: any[]; categories: any[]; loading: boolean; refetch: () => void
 }) {
   const [showModal, setShowModal] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const { saving, run } = useActions()
   const [deleting, setDeleting] = useState<string | null>(null)
   const [validating, setValidating] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -586,7 +587,6 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
       is_validated: true,
       validated_transaction_id: tx?.id ?? null,
     })
-    setValidating(null)
     refetch()
   }
 
@@ -594,20 +594,18 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
     setValidating(item.id)
     const pb = createClient()
     if (item.validated_transaction_id) {
-      await pb.collection('transactions').delete(item.validated_transaction_id)
+      await pb.collection('transactions').delete(item.validated_transaction_id).catch(ignoreMissing)
     }
     await pb.collection('planned_expenses').update(item.id, {
       is_validated: false,
       validated_transaction_id: null,
     })
-    setValidating(null)
     refetch()
   }
 
   async function savePlanned() {
     const amount = parseFloat(fAmount)
     if (!fLabel.trim() || !amount || !month) return
-    setSaving(true)
     const pb = createClient()
     if (editingId) {
       const item = planned.find((p: any) => p.id === editingId)
@@ -618,7 +616,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
       if (item?.is_validated && item?.validated_transaction_id) {
         await pb.collection('transactions').update(item.validated_transaction_id, {
           label: fLabel.trim(), amount, category_id: fCatId || null,
-        })
+        }).catch(ignoreMissing)
       }
     } else {
       await pb.collection('planned_expenses').create({
@@ -626,7 +624,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
         category_id: fCatId || null, is_recurring: fRecurring, position: planned.length,
       })
     }
-    setSaving(false); setShowModal(false); setEditingId(null); refetch()
+    setShowModal(false); setEditingId(null); refetch()
   }
 
   function openEdit(item: any) {
@@ -640,7 +638,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
     setDeleting(id)
     const pb = createClient()
     await pb.collection('planned_expenses').delete(id)
-    setDeleting(null); refetch()
+    refetch()
   }
 
   async function copyPrevMonth() {
@@ -709,7 +707,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
                     </div>
                     <p className="text-[13px] text-[var(--text-body)]">Copier les récurrents du mois précédent ?</p>
                   </div>
-                  <button onClick={copyPrevMonth}
+                  <button onClick={() => run('copy', copyPrevMonth)}
                     className="px-3 py-1.5 bg-[var(--bg-surface-2)] rounded-[10px] text-[13px] font-medium text-[var(--text-primary)] active:scale-95 whitespace-nowrap">
                     Copier
                   </button>
@@ -723,9 +721,9 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
                     {pending.map((p: any, i: number) => (
                       <PlannedRow key={p.id} item={p} isLast={i === pending.length - 1}
                         deleting={deleting === p.id} validating={validating === p.id}
-                        onDelete={() => deletePlanned(p.id)}
+                        onDelete={() => run(`delete:${p.id}`, () => deletePlanned(p.id), () => setDeleting(null))}
                         onEdit={() => openEdit(p)}
-                        onValidate={() => validateItem(p)} />
+                        onValidate={() => run(`validate:${p.id}`, () => validateItem(p), () => setValidating(null))} />
                     ))}
                   </div>
                 </>
@@ -738,9 +736,9 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
                     {validated.map((p: any, i: number) => (
                       <PlannedRow key={p.id} item={p} isLast={i === validated.length - 1}
                         deleting={deleting === p.id} validating={validating === p.id}
-                        onDelete={() => deletePlanned(p.id)}
+                        onDelete={() => run(`delete:${p.id}`, () => deletePlanned(p.id), () => setDeleting(null))}
                         onEdit={() => openEdit(p)}
-                        onUnvalidate={() => unvalidateItem(p)} />
+                        onUnvalidate={() => run(`validate:${p.id}`, () => unvalidateItem(p), () => setValidating(null))} />
                     ))}
                   </div>
                 </>
@@ -835,7 +833,7 @@ function PrevisionnelTab({ workspaceId, userId, monthKey, month, envelopes, plan
                   <span className={`absolute top-[2px] w-[22px] h-[22px] bg-white rounded-full shadow transition-transform ${fRecurring ? 'translate-x-[18px]' : 'translate-x-[2px]'}`} />
                 </button>
               </div>
-              <button onClick={savePlanned} disabled={saving || !fLabel || !fAmount}
+              <button onClick={() => run('save', savePlanned)} disabled={saving || !fLabel || !fAmount}
                 className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {editingId ? 'Enregistrer' : 'Ajouter'}

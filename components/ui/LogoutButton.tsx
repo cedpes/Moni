@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { LogOut, Loader2 } from 'lucide-react'
 import { logout } from '@/lib/pocketbase/client'
+import { clearMonthCache } from '@/hooks/useMonthData'
 
 // Bouton « Se déconnecter » avec confirmation en deux temps (pas de boîte de dialogue native).
 export default function LogoutButton({ variant = 'row', onDone }: { variant?: 'row' | 'block'; onDone?: () => void }) {
@@ -14,6 +15,7 @@ export default function LogoutButton({ variant = 'row', onDone }: { variant?: 'r
   function doLogout() {
     setBusy(true)
     logout()
+    clearMonthCache()
     onDone?.()
     router.replace('/login')
     router.refresh()

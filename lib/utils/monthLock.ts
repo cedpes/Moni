@@ -11,7 +11,7 @@
 // - "Rouvrir" : is_closed=false (closed_at conservé → pas de re-clôture automatique).
 // - "Clôturer" : re-fige le mois avec les valeurs actuelles.
 // ─────────────────────────────────────────────────────────
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import type PocketBase from 'pocketbase'
 import { createClient } from '@/lib/pocketbase/client'
 import { getMonthKey } from '@/lib/utils'
@@ -73,13 +73,16 @@ export function useMonthLock(workspaceId: string, monthKey: string) {
   const key = `${workspaceId}:${monthKey}`
   const month = state.key === key ? state.month : null
 
+  const requestId = useRef(0)
+
   const refresh = useCallback(async () => {
+    const id = ++requestId.current
     try {
       const pb = createClient()
       const list = await pb.collection('months').getFullList({ filter: pb.filter('workspace_id={:p0} && month_key={:p1}', { p0: workspaceId, p1: monthKey }) })
+      if (id !== requestId.current) return
       setState({ key: `${workspaceId}:${monthKey}`, month: list[0] ?? null })
     } catch (err: any) {
-      if (err?.isAbort) return
       console.error('useMonthLock error:', err)
     }
   }, [workspaceId, monthKey])

@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { createClient } from '@/lib/pocketbase/client'
+import { useActions } from '@/hooks/useActions'
 import { fmt, defaultDateForMonth, isDateInMonth, tileBg } from '@/lib/utils'
 import MonthPicker from '@/components/ui/MonthPicker'
 import BottomSheet from '@/components/ui/BottomSheet'
@@ -76,6 +77,7 @@ export default function CoursesShell({ workspaceId, userId }: Props) {
   // ── Ajout d'un passage ────────────────────────────────────────────────────
   const [showModal, setShowModal] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const { run } = useActions()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -374,7 +376,7 @@ export default function CoursesShell({ workspaceId, userId }: Props) {
             <p role="alert" className="text-[12px] text-negative px-1">La date doit être dans le mois affiché, sinon le passage ne compte pas dans son budget.</p>
           )}
           {saveError && <p role="alert" className="text-[12px] text-negative px-1">{saveError}</p>}
-          <button onClick={addTransaction} disabled={saving || !fLabel || !fAmount}
+          <button onClick={() => run('add', addTransaction)} disabled={saving || !fLabel || !fAmount}
             className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98] transition-all">
             {saving && <Loader2 size={16} className="animate-spin" />}Ajouter{fLabel ? ` chez ${fLabel}` : ''}
           </button>
@@ -399,7 +401,7 @@ export default function CoursesShell({ workspaceId, userId }: Props) {
               <input type="number" inputMode="decimal" min="0" className={inputCls}
                 value={tmpMonthly} onChange={e => setTmpMonthly(e.target.value)} />
             </label>
-            <button onClick={saveSettings} className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] active:scale-[0.98] transition-all">
+            <button onClick={() => run('settings', saveSettings)} className="w-full h-12 bg-accent text-accent-ink rounded-[14px] font-semibold text-[15px] active:scale-[0.98] transition-all">
               Enregistrer le budget
             </button>
           </div>
