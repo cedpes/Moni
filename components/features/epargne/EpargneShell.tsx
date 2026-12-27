@@ -3,7 +3,9 @@
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
 import { useActions } from '@/hooks/useActions'
-import { fmt, tileBg } from '@/lib/utils'
+import { useMonthData } from '@/hooks/useMonthData'
+import { fmt, getMonthKey, getMonthLabel, tileBg } from '@/lib/utils'
+import { depositToSavings } from '@/lib/utils/savings'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
 
@@ -35,10 +37,16 @@ export default function EpargneShell({ workspaceId }: Props) {
   const [editItem, setEditItem] = useState<Goal | null>(null)
   const [contribFor, setContribFor] = useState<Goal | null>(null)
   const [contribAmount, setContribAmount] = useState('')
+  const [inEnvelope, setInEnvelope] = useState(true)
+  // Enveloppe Épargne du mois réel : les versements s'y ajoutent
+  const monthKey = getMonthKey()
+  const { envelopes, refetch: refetchMonth } = useMonthData(monthKey, workspaceId)
+  const envelope = envelopes.find((e: any) => e.slug === 'epargne') ?? null
   const { saving, run } = useActions()
 
   const [fName, setFName] = useState('')
   const [fTarget, setFTarget] = useState('')
+  const [fCurrent, setFCurrent] = useState('')
   const [fIcon, setFIcon] = useState('💰')
   const [fColor, setFColor] = useState('#fff8e6')
   const [fTargetDate, setFTargetDate] = useState('')
@@ -70,11 +78,12 @@ export default function EpargneShell({ workspaceId }: Props) {
   useEffect(() => { fetchData() }, [workspaceId])
 
   function openAdd() {
-    setFName(''); setFTarget(''); setFIcon('💰'); setFColor('#fff8e6'); setFTargetDate('')
+    setFName(''); setFTarget(''); setFCurrent(''); setFIcon('💰'); setFColor('#fff8e6'); setFTargetDate('')
     setEditItem(null); setShowModal(true)
   }
 
   function openEdit(g: Goal) {
+    setFCurrent(g.current_amount ? String(g.current_amount) : '')
     setFName(g.name); setFTarget(g.target_amount > 0 ? String(g.target_amount) : ''); setFIcon(g.icon); setFColor(g.color ?? '#fff8e6')
     setFTargetDate(g.target_date ? g.target_date.slice(0, 10) : '')
     setEditItem(g); setShowModal(true)
@@ -83,7 +92,8 @@ export default function EpargneShell({ workspaceId }: Props) {
   async function saveGoal() {
     if (!fName.trim()) return
     const target = fTarget ? parseFloat(fTarget) : 0
-    if (!Number.isFinite(target) || target < 0) return
+    const current = fCurrent ? parseFloat(fCurrent) : 0
+    if (!Number.isFinite(target) || target < 0 || !Number.isFinite(current) || current < 0) return
     // Une date de fin n'a de sens que par rapport à un objectif
     const targetDate = target > 0 && fTargetDate ? fTargetDate : null
     const pb = createClient()
@@ -91,11 +101,13 @@ export default function EpargneShell({ workspaceId }: Props) {
       await pb.collection('savings_goals').update(editItem.id, {
         name: fName.trim(), target_amount: target, icon: fIcon, color: fColor,
         target_date: targetDate,
+        // Envoyé seulement s'il est corrigé, pour ne pas écraser un versement fait ailleurs
+        ...(current !== editItem.current_amount ? { current_amount: current } : {}),
       })
     } else {
       await pb.collection('savings_goals').create({
         workspace_id: workspaceId, name: fName.trim(), target_amount: target,
-        current_amount: 0, icon: fIcon, color: fColor, target_date: targetDate, is_active: true,
+        current_amount: current, icon: fIcon, color: fColor, target_date: targetDate, is_active: true,
       })
     }
     setShowModal(false); fetchData()
@@ -110,12 +122,10 @@ export default function EpargneShell({ workspaceId }: Props) {
   async function addContribution() {
     if (!contribFor || !contribAmount) return
     const amount = parseFloat(contribAmount)
-    if (!amount) return
-    const pb = createClient()
-    await pb.collection('savings_goals').update(contribFor.id, {
-      'current_amount+': amount, // addition faite par PocketBase, à partir du montant réel
-    })
+    if (!(amount > 0) || (inEnvelope && !envelope)) return
+    await depositToSavings(createClient(), { goalId: contribFor.id, envelopeId: inEnvelope ? envelope.id : null, amount })
     setContribFor(null); setContribAmount(''); fetchData()
+    if (inEnvelope) refetchMonth()
   }
 
   const total = goals.reduce((s, g) => s + g.current_amount, 0)
@@ -159,6 +169,12 @@ export default function EpargneShell({ workspaceId }: Props) {
               )}
             </div>
             <DonutChart data={data} total={total} centerLabel="Total" />
+            {envelope && (
+              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] mt-4 pt-3">
+                <p className="text-[13px] text-[var(--text-secondary)]">Enveloppe Épargne · {getMonthLabel(monthKey)}</p>
+                <p className="text-[15px] font-semibold text-[var(--text-primary)]">{fmt(envelope.budget ?? 0)}</p>
+              </div>
+            )}
           </div>
 
           <p className="text-[12px] font-semibold tracking-widest uppercase text-[var(--text-secondary)] px-1">Mes épargnes</p>
@@ -207,7 +223,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                       {hasTarget
                         ? <p className="text-[12px] text-[var(--text-secondary)]">{pct}% atteint</p>
                         : <p className="text-[18px] font-bold tracking-tight text-[var(--text-primary)]">{fmt(g.current_amount)}</p>}
-                      <button onClick={() => { setContribFor(g); setContribAmount('') }} aria-label={`Ajouter un versement à ${g.name}`}
+                      <button onClick={() => { setContribFor(g); setContribAmount(''); setInEnvelope(true) }} aria-label={`Ajouter un versement à ${g.name}`}
                         className="w-8 h-8 rounded-full bg-cat-epargne flex items-center justify-center active:scale-95 transition-transform">
                         <Plus size={16} color="var(--on-positive)" />
                       </button>
@@ -250,6 +266,13 @@ export default function EpargneShell({ workspaceId }: Props) {
                 <input type="number" step="0.01" min="0"
                   className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
                   placeholder="Laisse vide pour épargner librement" value={fTarget} onChange={e => setFTarget(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="epargne-current" className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Déjà épargné en € (optionnel)</label>
+                <input id="epargne-current" type="number" step="0.01" min="0"
+                  className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
+                  placeholder="0" value={fCurrent} onChange={e => setFCurrent(e.target.value)} />
+                <p className="text-[12px] text-[var(--text-secondary)] mt-1.5">Ce montant ne change pas l&apos;enveloppe du mois. Pour un versement, utilise le + de l&apos;épargne.</p>
               </div>
               {parseFloat(fTarget) > 0 && <div>
                 <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Date de fin (optionnel)</label>
@@ -305,7 +328,14 @@ export default function EpargneShell({ workspaceId }: Props) {
                   className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none focus:border-accent-text"
                   placeholder="0" value={contribAmount} onChange={e => setContribAmount(e.target.value)} autoFocus />
               </div>
-              <button onClick={() => run('save', addContribution)} disabled={saving || !contribAmount}
+              <label className="flex items-start gap-3 py-1">
+                <input type="checkbox" checked={inEnvelope} onChange={e => setInEnvelope(e.target.checked)} className="w-5 h-5 mt-0.5 flex-shrink-0 accent-[var(--cat-epargne)]" />
+                <span>
+                  <span className="block text-[15px] text-[var(--text-primary)]">Ajouter à l&apos;enveloppe Épargne</span>
+                  <span className="block text-[12px] text-[var(--text-secondary)]">Déduit du budget de {getMonthLabel(monthKey).toLowerCase()}. Décoche si l&apos;argent ne vient pas de ce mois.</span>
+                </span>
+              </label>
+              <button onClick={() => run('save', addContribution)} disabled={saving || !contribAmount || (inEnvelope && !envelope)}
                 className="w-full h-12 bg-cat-epargne text-on-positive rounded-[14px] font-semibold text-[15px] flex items-center justify-center gap-2 mt-1 disabled:opacity-50 active:scale-[0.98] transition-all">
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 Ajouter

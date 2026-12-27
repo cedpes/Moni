@@ -37,26 +37,25 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
   const [fIcon, setFIcon] = useState('📦')
   const [fColor, setFColor] = useState('#f5f5f7')
   const [fDueDay, setFDueDay] = useState('')
-  const [activeGoal, setActiveGoal] = useState<any>(null)
+  const [goals, setGoals] = useState<any[]>([])
+  const [fGoalId, setFGoalId] = useState('') // épargne créditée par l'enveloppe Épargne, vide = aucune
 
-  // Objectif d'épargne actif (page Épargne) : les montants mis de côté chaque mois
-  // dans l'enveloppe "Épargne" s'y ajoutent, et y restent tant que le projet n'est
-  // pas terminé/supprimé sur la page Épargne.
-  const fetchActiveGoal = useCallback(async () => {
+  // Épargnes actives (page Épargne), avec ou sans objectif : ce qu'on ajoute à l'enveloppe
+  // "Épargne" est versé sur celle choisie, et y reste d'un mois à l'autre.
+  const fetchGoals = useCallback(async () => {
     const pb = createClient()
     try {
-      const goals = await pb.collection('savings_goals').getFullList({
+      const list = await pb.collection('savings_goals').getFullList({
         filter: pb.filter('workspace_id={:p0} && is_active=true', { p0: workspaceId }),
         sort: '-created',
       })
-      // Un objectif chiffré reste prioritaire : créer une épargne libre ne détourne pas ses versements
-      setActiveGoal(goals.find(g => g.target_amount > 0) ?? goals[0] ?? null)
+      setGoals(list)
     } catch {
-      setActiveGoal(null)
+      setGoals([])
     }
   }, [workspaceId])
 
-  useEffect(() => { fetchActiveGoal() }, [fetchActiveGoal])
+  useEffect(() => { fetchGoals() }, [fetchGoals])
 
   function spentFor(slug: string) {
     return transactions.filter((t: any) => t.envelope_slug === slug).reduce((s: number, t: any) => s + t.amount, 0)
@@ -70,6 +69,8 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
   function openEdit(env: any) {
     setFName(env.name); setFBudget(String(env.budget)); setFIcon(env.icon)
     setFColor(env.color ?? '#f5f5f7'); setFDueDay(env.due_day ? String(env.due_day) : '')
+    // Proposée par défaut : l'objectif chiffré le plus récent, sinon l'épargne la plus récente
+    setFGoalId((goals.find(g => g.target_amount > 0) ?? goals[0])?.id ?? '')
     setEditingId(env.id); setShowAdd(true)
   }
 
@@ -89,8 +90,8 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
     } else if (editingId) {
       const newBudget = parseFloat(fBudget)
       // Montants relus en base : l'écran peut être en retard, et l'objectif serait crédité deux fois
-      const [savedEnv, goal] = isEditingEpargne && activeGoal
-        ? await Promise.all([pb.collection('envelopes').getOne(editingId), pb.collection('savings_goals').getOne(activeGoal.id)])
+      const [savedEnv, goal] = isEditingEpargne && fGoalId
+        ? await Promise.all([pb.collection('envelopes').getOne(editingId), pb.collection('savings_goals').getOne(fGoalId)])
         : [null, null]
       await pb.collection('envelopes').update(editingId, {
         name: fName.trim(), budget: newBudget,
@@ -104,7 +105,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
           await pb.collection('savings_goals').update(goal.id, {
             current_amount: Math.max(0, (goal.current_amount ?? 0) + delta),
           })
-          await fetchActiveGoal()
+          await fetchGoals()
         }
       }
     } else {
@@ -123,9 +124,7 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
     refetch()
   }
 
-  const goalProgress = activeGoal
-    ? fmt(activeGoal.current_amount ?? 0) + (activeGoal.target_amount > 0 ? ` / ${fmt(activeGoal.target_amount)}` : '')
-    : ''
+  const goalLabel = (g: any) => `${g.name} : ${fmt(g.current_amount ?? 0)}${g.target_amount > 0 ? ` / ${fmt(g.target_amount)}` : ''}`
   const income = month?.income ?? 0
   const totalSpent = transactions.reduce((s: number, t: any) => s + t.amount, 0)
   const totalBudget = envelopes.reduce((s: number, e: any) => s + e.budget, 0)
@@ -220,7 +219,9 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                       <span className={`block text-[13px] mt-0.5 ${remain < 0 ? 'text-negative' : 'text-[var(--text-secondary)]'}`}>• Restant : {fmt(remain)}</span>
                       {isEpargne && (
                         <span className="block text-[12px] text-positive mt-0.5">
-                          {activeGoal ? `🎯 ${activeGoal.name} : ${goalProgress}` : 'Aucune épargne active — va sur Épargne pour en créer une'}
+                          {goals.length > 0
+                            ? goals.map(g => <span key={g.id} className="block truncate">{g.icon} {goalLabel(g)}</span>)
+                            : 'Aucune épargne active : va sur Épargne pour en créer une'}
                         </span>
                       )}
                     </span>
@@ -291,11 +292,19 @@ export default function EnvelopesShell({ workspaceId, userId, categories }: Prop
                     </div>
                   </div>
                   {isEditingEpargne && (
-                    <p className="text-[12px] text-[var(--text-secondary)] -mt-1">
-                      {activeGoal
-                        ? `La différence avec le montant actuel sera ajoutée à "${activeGoal.name}" (${goalProgress}). Le total reste d'un mois à l'autre jusqu'à ce que tu supprimes le projet dans l'onglet Épargne.`
-                        : `Aucun objectif actif — crée-en un dans l'onglet Épargne pour que ce montant s'accumule mois après mois.`}
-                    </p>
+                    goals.length > 0 ? (
+                      <div>
+                        <label htmlFor="envelope-goal" className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Verser la différence sur</label>
+                        <select id="envelope-goal" className="w-full h-11 border border-[var(--border-default)] rounded-[12px] px-3.5 text-[16px] bg-[var(--bg-surface-2)] text-[var(--text-primary)] outline-none appearance-none focus:border-accent-text"
+                          value={fGoalId} onChange={e => setFGoalId(e.target.value)}>
+                          {goals.map(g => <option key={g.id} value={g.id}>{g.icon} {goalLabel(g)}</option>)}
+                          <option value="">Aucune épargne (enveloppe seule)</option>
+                        </select>
+                        <p className="text-[12px] text-[var(--text-secondary)] mt-1.5">Si tu augmentes l&apos;enveloppe, l&apos;écart s&apos;ajoute à cette épargne. Si tu la baisses, il en est retiré.</p>
+                      </div>
+                    ) : (
+                      <p className="text-[12px] text-[var(--text-secondary)] -mt-1">Crée une épargne dans l&apos;onglet Épargne pour que ce montant s&apos;accumule mois après mois.</p>
+                    )
                   )}
                   <div>
                     <label className="text-[13px] text-[var(--text-secondary)] block mb-1.5">Jour d&apos;échéance (optionnel)</label>
