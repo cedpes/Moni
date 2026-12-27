@@ -4,7 +4,9 @@ import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/pocketbase/client'
 import { useActions } from '@/hooks/useActions'
 import { useMonthData } from '@/hooks/useMonthData'
-import { fmt, getMonthKey, getMonthLabel, tileBg } from '@/lib/utils'
+import { useMonth } from '@/lib/context/MonthContext'
+import MonthPicker from '@/components/ui/MonthPicker'
+import { fmt, tileBg } from '@/lib/utils'
 import { depositToSavings } from '@/lib/utils/savings'
 import DonutChart from '@/components/ui/DonutChart'
 import { Plus, X, Loader2 } from 'lucide-react'
@@ -38,8 +40,8 @@ export default function EpargneShell({ workspaceId }: Props) {
   const [contribFor, setContribFor] = useState<Goal | null>(null)
   const [contribAmount, setContribAmount] = useState('')
   const [inEnvelope, setInEnvelope] = useState(true)
-  // Enveloppe Épargne du mois réel : les versements s'y ajoutent
-  const monthKey = getMonthKey()
+  // Enveloppe Épargne du mois affiché : les versements s'y ajoutent
+  const { monthKey, monthLabel } = useMonth()
   const { envelopes, refetch: refetchMonth } = useMonthData(monthKey, workspaceId)
   const envelope = envelopes.find((e: any) => e.slug === 'epargne') ?? null
   const { saving, run } = useActions()
@@ -140,6 +142,7 @@ export default function EpargneShell({ workspaceId }: Props) {
       <header className="sticky top-0 z-10 bg-[var(--header-blur-bg)] backdrop-blur-xl border-b border-[var(--border-default)] px-5 pt-14 pb-3">
         <div className="flex items-start justify-between">
           <h1 className="text-[28px] font-bold tracking-tight text-[var(--text-primary)] leading-tight">Épargne</h1>
+          <div className="mt-1"><MonthPicker /></div>
         </div>
       </header>
 
@@ -169,12 +172,10 @@ export default function EpargneShell({ workspaceId }: Props) {
               )}
             </div>
             <DonutChart data={data} total={total} centerLabel="Total" />
-            {envelope && (
-              <div className="flex items-center justify-between border-t border-[var(--border-subtle)] mt-4 pt-3">
-                <p className="text-[13px] text-[var(--text-secondary)]">Enveloppe Épargne · {getMonthLabel(monthKey)}</p>
-                <p className="text-[15px] font-semibold text-[var(--text-primary)]">{fmt(envelope.budget ?? 0)}</p>
-              </div>
-            )}
+            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] mt-4 pt-3">
+              <p className="text-[13px] text-[var(--text-secondary)]">Enveloppe Épargne · {monthLabel}</p>
+              <p className="text-[15px] font-semibold text-[var(--text-primary)]">{envelope ? fmt(envelope.budget ?? 0) : '…'}</p>
+            </div>
           </div>
 
           <p className="text-[12px] font-semibold tracking-widest uppercase text-[var(--text-secondary)] px-1">Mes épargnes</p>
@@ -332,7 +333,7 @@ export default function EpargneShell({ workspaceId }: Props) {
                 <input type="checkbox" checked={inEnvelope} onChange={e => setInEnvelope(e.target.checked)} className="w-5 h-5 mt-0.5 flex-shrink-0 accent-[var(--cat-epargne)]" />
                 <span>
                   <span className="block text-[15px] text-[var(--text-primary)]">Ajouter à l&apos;enveloppe Épargne</span>
-                  <span className="block text-[12px] text-[var(--text-secondary)]">Déduit du budget de {getMonthLabel(monthKey).toLowerCase()}. Décoche si l&apos;argent ne vient pas de ce mois.</span>
+                  <span className="block text-[12px] text-[var(--text-secondary)]">Déduit du budget de {monthLabel.toLowerCase()}. Décoche si l&apos;argent ne vient pas de ce mois.</span>
                 </span>
               </label>
               <button onClick={() => run('save', addContribution)} disabled={saving || !contribAmount || (inEnvelope && !envelope)}
