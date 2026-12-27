@@ -183,14 +183,14 @@ h1, .font-display {
 
 * { -webkit-tap-highlight-color: transparent; }
 
-/* Wrapped : entrée des textes, barres et avance automatique des pages */
-@keyframes wrapped-in { from { opacity: 0; transform: translateY(18px); } }
-@keyframes wrapped-bar { from { transform: scaleY(0); } }
-@keyframes wrapped-progress { from { transform: scaleX(0); } }
-.wrapped-in { animation: wrapped-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
-.wrapped-bar { transform-origin: bottom; animation: wrapped-bar 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
-.wrapped-progress { transform-origin: left; animation: wrapped-progress 8s linear; }
+/* Rétro : entrée des textes, barres et avance automatique des pages */
+@keyframes retro-in { from { opacity: 0; transform: translateY(18px); } }
+@keyframes retro-bar { from { transform: scaleY(0); } }
+@keyframes retro-progress { from { transform: scaleX(0); } }
+.retro-in { animation: retro-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.retro-bar { transform-origin: bottom; animation: retro-bar 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.retro-progress { transform-origin: left; animation: retro-progress 8s linear; }
 @media (prefers-reduced-motion: reduce) {
   /* Sans animation, on avance uniquement au tap */
-  .wrapped-in, .wrapped-bar, .wrapped-progress { animation: none; }
+  .retro-in, .retro-bar, .retro-progress { animation: none; }
 }

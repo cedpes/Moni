@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────
-// Wrapped : le récap de fin d'année
+// Rétro : le récap de fin d'année
 //
 // Mêmes règles que le Bilan (dépenses = transactions hors enveloppes "charges" et
 // "epargne", courses incluses), mais seuls les mois où des dépenses ont été saisies
@@ -9,7 +9,7 @@ import { fixedItemMonthlyAmount, getMonthLabel, WEEKDAY_NAMES } from '@/lib/util
 import { fixedItemsForMonth } from '@/lib/utils/monthLock'
 import { computeBilan, MONTH_LABELS_SHORT } from '@/lib/utils/bilan'
 
-export interface WrappedSource {
+export interface RetroSource {
   year: number
   monthRecords: any[]
   fixedItems: any[]
@@ -19,7 +19,7 @@ export interface WrappedSource {
 
 interface Ranked { name: string; icon: string; total: number; count: number }
 
-export interface Wrapped {
+export interface Retro {
   year: number
   firstMonth: string // libellé du premier mois suivi
   monthsTracked: number
@@ -60,7 +60,7 @@ function rank(list: any[], keyOf: (t: any) => { name: string; icon: string }, by
 }
 
 // Année mise en avant : celle en cours en décembre, la précédente en janvier, sinon aucune.
-export function wrappedSeason(today = new Date()): number | null {
+export function retroSeason(today = new Date()): number | null {
   if (today.getMonth() === 11) return today.getFullYear()
   if (today.getMonth() === 0) return today.getFullYear() - 1
   return null
@@ -76,7 +76,7 @@ function pickProfile(p: { rate: number; weekend: number; average: number; topNam
   return { icon: '⚖️', title: "L'équilibriste", reason: 'Aucune catégorie ne prend le dessus : tu répartis bien.' }
 }
 
-export function computeWrapped(source: WrappedSource, today = new Date()): Wrapped | null {
+export function computeRetro(source: RetroSource, today = new Date()): Retro | null {
   const { year, monthRecords, fixedItems } = source
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
   const lastDay = todayKey < `${year}-12-31` ? todayKey : `${year}-12-31`

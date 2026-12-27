@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react'
 import { useMonth } from '@/lib/context/MonthContext'
 import { useMonthData } from '@/hooks/useMonthData'
 import { fmt, fixedItemMonthlyAmount, nextPayday } from '@/lib/utils'
-import WrappedCard from '@/components/features/wrapped/WrappedCard'
-import { wrappedSeason } from '@/lib/utils/wrapped'
+import RetroCard from '@/components/features/retro/RetroCard'
+import { retroSeason } from '@/lib/utils/retro'
 import MonthPicker from '@/components/ui/MonthPicker'
 import DonutChart from '@/components/ui/DonutChart'
 import { Wallet, CreditCard, Mail, PiggyBank, Loader2, Home, ShoppingCart } from 'lucide-react'
@@ -16,7 +16,7 @@ export default function BudgetShell({ workspaceId, displayName }: Props) {
   const { monthKey, monthLabel } = useMonth()
   const { month, envelopes, transactions, planned, fixedItems, fixedItemStatuses, loading } = useMonthData(monthKey, workspaceId)
   const [tab, setTab] = useState<'reel' | 'previsionnel'>('reel')
-  const wrappedYear = wrappedSeason()
+  const retroYear = retroSeason()
 
   const metrics = useMemo(() => {
     const income = month?.income ?? 0
@@ -174,7 +174,7 @@ export default function BudgetShell({ workspaceId, displayName }: Props) {
           </section>
 
           {/* En décembre et janvier seulement */}
-          {wrappedYear && <WrappedCard year={wrappedYear} />}
+          {retroYear && <RetroCard year={retroYear} />}
 
           {/* Où va l'argent : barre empilée par rapport aux revenus */}
           <section aria-labelledby="flux-title" className="bg-[var(--bg-surface)] rounded-[var(--radius-card)] p-4">
