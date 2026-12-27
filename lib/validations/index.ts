@@ -81,7 +81,7 @@ export const createCategorySchema = z.object({
 // Objectifs
 export const createGoalSchema = z.object({
   name: z.string().min(1, 'Nom requis').max(100),
-  target_amount: z.number().positive('Montant invalide'),
+  target_amount: z.number().min(0, 'Montant invalide'), // 0 = sans objectif
   current_amount: z.number().min(0).default(0),
   target_date: z.string().nullable().default(null),
   icon: z.string().default('🎯'),
